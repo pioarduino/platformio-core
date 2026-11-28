@@ -3,7 +3,7 @@
 % import re
 %
 % recommendations = set(["pioarduino.pioarduino-ide", "Jason2866.esp-decoder"])
-% unwantedRecommendations = set(["ms-vscode.cpptools-extension-pack"])
+% unwantedRecommendations = set(["ms-vscode.cpptools-extension-pack", "platformio.platformio-ide"])
 % previous_json = os.path.join(project_dir, ".vscode", "extensions.json")
 % if os.path.isfile(previous_json):
 %   fp = open(previous_json)
