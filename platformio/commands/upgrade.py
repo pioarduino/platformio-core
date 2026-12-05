@@ -13,8 +13,10 @@
 # limitations under the License.
 
 import json
+import os
 import re
 import subprocess
+import tempfile
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as get_dist_version
 
@@ -46,8 +48,9 @@ def cli(dev, only_dependencies, verbose):
 
     update_core_packages()
 
+    stock_platformio_installed = is_stock_platformio_installed()
     if not dev and __version__ == get_latest_version():
-        if not is_stock_platformio_installed():
+        if not stock_platformio_installed:
             return click.secho(
                 "You're up-to-date!\nPlatformIO %s is currently the "
                 "newest version available." % __version__,
@@ -67,22 +70,15 @@ def cli(dev, only_dependencies, verbose):
     pkg_spec = DEVELOP_ZIP_URL if to_develop else "pioarduino"
 
     try:
-        # Remove stock PlatformIO and any previous pioarduino install first:
-        # both distributions share the `platformio` package directory, so a
-        # plain `pip install --upgrade` could leave stale files or report
-        # "already satisfied" without restoring removed modules.
-        subprocess.run(
-            [python_exe, "-m", "pip", "uninstall", "-y", "platformio", "pioarduino"],
-            check=False,
-            stdout=subprocess.PIPE,
-        )
-
-        # PIO Core
-        subprocess.run(
-            [python_exe, "-m", "pip", "install", "--upgrade", pkg_spec],
-            check=True,
-            stdout=subprocess.PIPE if not verbose else None,
-        )
+        if stock_platformio_installed:
+            install_pioarduino_core(pkg_spec, python_exe, verbose)
+        else:
+            # PIO Core
+            subprocess.run(
+                [python_exe, "-m", "pip", "install", "--upgrade", pkg_spec],
+                check=True,
+                stdout=subprocess.PIPE if not verbose else None,
+            )
 
         # PyPI dependencies
         subprocess.run(
@@ -134,6 +130,59 @@ def is_stock_platformio_installed():
         return True
     except PackageNotFoundError:
         return False
+
+
+def install_pioarduino_core(pkg_spec, python_exe, verbose):
+    # Both the stock `platformio` and the `pioarduino` distributions own files
+    # in the shared `platformio` package directory, so they must be removed
+    # together: a plain `pip install --upgrade` could leave stale stock files
+    # or skip the reinstall with "already satisfied". The replacement archive
+    # is downloaded before anything is removed, and the previously installed
+    # pioarduino release is restored if the installation fails.
+    try:
+        previous_version = get_dist_version("pioarduino")
+    except PackageNotFoundError:
+        previous_version = None
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        subprocess.run(
+            [
+                python_exe,
+                "-m",
+                "pip",
+                "download",
+                "--no-deps",
+                "-d",
+                tmpdir,
+                pkg_spec,
+            ],
+            check=True,
+            stdout=subprocess.PIPE if not verbose else None,
+        )
+        artifact = os.path.join(tmpdir, os.listdir(tmpdir)[0])
+        subprocess.run(
+            [python_exe, "-m", "pip", "uninstall", "-y", "platformio", "pioarduino"],
+            check=True,
+            stdout=subprocess.PIPE,
+        )
+        try:
+            subprocess.run(
+                [python_exe, "-m", "pip", "install", artifact],
+                check=True,
+                stdout=subprocess.PIPE if not verbose else None,
+            )
+        except subprocess.CalledProcessError:
+            restore_spec = (
+                "pioarduino==%s" % previous_version
+                if previous_version
+                else "pioarduino"
+            )
+            subprocess.run(
+                [python_exe, "-m", "pip", "install", restore_spec],
+                check=False,
+                stdout=subprocess.PIPE,
+            )
+            raise
 
 
 def upgrade_pip_dependencies(verbose):
