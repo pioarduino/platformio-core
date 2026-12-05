@@ -15,6 +15,8 @@
 import json
 import re
 import subprocess
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as get_dist_version
 
 import click
 
@@ -24,11 +26,13 @@ from platformio.http import fetch_remote_content
 from platformio.package.manager.core import update_core_packages
 from platformio.proc import get_pythonexe_path
 
-PYPI_JSON_URL = "https://pypi.org/pypi/platformio/json"
-DEVELOP_ZIP_URL = "https://github.com/platformio/platformio-core/archive/develop.zip"
+PYPI_JSON_URL = "https://pypi.org/pypi/pioarduino/json"
+DEVELOP_ZIP_URL = (
+    "https://github.com/pioarduino/platformio-core/archive/pioarduino.zip"
+)
 DEVELOP_INIT_SCRIPT_URL = (
-    "https://raw.githubusercontent.com/platformio/platformio-core"
-    "/develop/platformio/__init__.py"
+    "https://raw.githubusercontent.com/pioarduino/platformio-core"
+    "/pioarduino/platformio/__init__.py"
 )
 
 
@@ -43,10 +47,14 @@ def cli(dev, only_dependencies, verbose):
     update_core_packages()
 
     if not dev and __version__ == get_latest_version():
-        return click.secho(
-            "You're up-to-date!\nPlatformIO %s is currently the "
-            "newest version available." % __version__,
-            fg="green",
+        if not is_stock_platformio_installed():
+            return click.secho(
+                "You're up-to-date!\nPlatformIO %s is currently the "
+                "newest version available." % __version__,
+                fg="green",
+            )
+        click.secho(
+            "Stock PlatformIO installation detected. Repairing...", fg="yellow"
         )
 
     click.secho("Please wait while upgrading PlatformIO Core ...", fg="yellow")
@@ -56,9 +64,19 @@ def cli(dev, only_dependencies, verbose):
         isinstance(part, str) and not re.fullmatch(r"post\d+", part)
         for part in VERSION[3:]
     )
-    pkg_spec = DEVELOP_ZIP_URL if to_develop else "platformio"
+    pkg_spec = DEVELOP_ZIP_URL if to_develop else "pioarduino"
 
     try:
+        # Remove stock PlatformIO and any previous pioarduino install first:
+        # both distributions share the `platformio` package directory, so a
+        # plain `pip install --upgrade` could leave stale files or report
+        # "already satisfied" without restoring removed modules.
+        subprocess.run(
+            [python_exe, "-m", "pip", "uninstall", "-y", "platformio", "pioarduino"],
+            check=False,
+            stdout=subprocess.PIPE,
+        )
+
         # PIO Core
         subprocess.run(
             [python_exe, "-m", "pip", "install", "--upgrade", pkg_spec],
@@ -86,7 +104,9 @@ def cli(dev, only_dependencies, verbose):
             fg="green",
         )
         click.echo("Release notes: ", nl=False)
-        click.secho("https://docs.platformio.org/en/latest/history.html", fg="cyan")
+        click.secho(
+            "https://github.com/pioarduino/platformio-core/releases", fg="cyan"
+        )
         if app.get_session_var("caller_id"):
             click.secho(
                 "Warning! Please restart IDE to affect PIO Home changes", fg="yellow"
@@ -104,6 +124,16 @@ def cli(dev, only_dependencies, verbose):
         raise exception.ReturnErrorCode(1) from exc
 
     return True
+
+
+def is_stock_platformio_installed():
+    # The stock `platformio` distribution shares the `platformio` package
+    # directory with pioarduino and must not linger alongside it
+    try:
+        get_dist_version("platformio")
+        return True
+    except PackageNotFoundError:
+        return False
 
 
 def upgrade_pip_dependencies(verbose):
