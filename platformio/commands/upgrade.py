@@ -468,7 +468,7 @@ def _validate_upgrade(python_exe):
     # the installed core can report its version successfully.
     subprocess.run(
         [python_exe, "-m", "platformio", "upgrade", "--only-dependencies"],
-        check=False,
+        check=True,
         stdout=subprocess.PIPE,
     )
     output = subprocess.run(
