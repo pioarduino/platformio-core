@@ -212,12 +212,12 @@ def install_pioarduino_core(pkg_spec, python_exe, verbose):
                 check=True,
                 stdout=subprocess.PIPE if not verbose else None,
             )
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
             # Drop whatever the failed install left behind, then restore the
             # previous installation
             try:
                 leftover_paths = _pio_install_paths(python_exe)
-            except Exception:
+            except Exception:  # pylint: disable=broad-exception-caught
                 leftover_paths = install_paths
             for path in leftover_paths:
                 _remove_install_path(path)
