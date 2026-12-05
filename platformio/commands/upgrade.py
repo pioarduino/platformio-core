@@ -151,6 +151,17 @@ def _console_script_paths(script_dir):
     )
 
 
+def _script_uses_current_python(path):
+    try:
+        with open(path, "rb") as script:
+            shebang = script.readline().decode(errors="replace").strip()
+    except OSError:
+        return False
+    return shebang.startswith("#!") and os.path.normcase(
+        os.path.realpath(shebang[2:].strip())
+    ) == os.path.normcase(os.path.realpath(sys.executable))
+
+
 def _distribution_script_dirs(dist, dist_base, recorded):
     script_dirs = set()
     for file in recorded:
@@ -171,6 +182,13 @@ def _distribution_script_dirs(dist, dist_base, recorded):
         script + ".exe" for script in CONSOLE_SCRIPTS
     ):
         script_dirs.add(os.path.dirname(active_script))
+    if not recorded:
+        for script_dir in os.environ.get("PATH", "").split(os.pathsep):
+            if script_dir and any(
+                _script_uses_current_python(path)
+                for path in _console_script_paths(script_dir)
+            ):
+                script_dirs.add(os.path.normpath(script_dir))
     return script_dirs
 
 
@@ -200,12 +218,30 @@ def _distribution_install_paths(name):
     return dist_base, paths, script_dirs
 
 
+def _preferred_script_dir(script_dirs):
+    if not script_dirs:
+        return None
+    active_script = os.path.abspath(sys.argv[0])
+    active_dir = os.path.dirname(active_script)
+    if os.path.basename(active_script) in CONSOLE_SCRIPT_FILENAMES:
+        if active_dir in script_dirs:
+            return active_dir
+    for script_dir in sorted(script_dirs):
+        if any(
+            os.path.lexists(os.path.join(script_dir, script))
+            for script in CONSOLE_SCRIPTS
+        ):
+            return script_dir
+    return sorted(script_dirs)[0]
+
+
 def _pio_install_state():
     # The distributions share the `platformio` package. Back up that whole
     # directory as well as metadata and recorded files outside the package.
     paths = set()
     install_roots = []
     scripts_by_root = {}
+    target_script_dir = None
     for name in ("platformio", "pioarduino"):
         distribution_paths = _distribution_install_paths(name)
         if not distribution_paths:
@@ -213,13 +249,25 @@ def _pio_install_state():
         dist_base, dist_paths, script_dirs = distribution_paths
         install_roots.append(dist_base)
         paths.update(dist_paths)
-        scripts_by_root[dist_base] = script_dirs
+        scripts_by_root.setdefault(dist_base, set()).update(script_dirs)
+        if target_script_dir is None:
+            target_script_dir = _preferred_script_dir(script_dirs)
 
     # Prefer the stock distribution's location, which is the installation
     # the repair was explicitly asked to replace.
     target_root = install_roots[0] if install_roots else sysconfig.get_path("purelib")
+    if target_script_dir is None:
+        target_script_dir = sysconfig.get_path("scripts")
     script_dirs = set().union(*scripts_by_root.values()) if scripts_by_root else set()
-    return list(paths), install_roots, scripts_by_root, script_dirs, target_root
+    script_dirs.add(target_script_dir)
+    return (
+        list(paths),
+        install_roots,
+        scripts_by_root,
+        script_dirs,
+        target_root,
+        target_script_dir,
+    )
 
 
 def _remove_install_path(path):
@@ -242,6 +290,8 @@ def _remove_install_leftovers(install_roots, script_dirs, target_root):
             "platformio*.egg-info",
         ):
             candidates.update(glob.glob(os.path.join(purelib, pattern)))
+    for dirname in ("bin", "Scripts"):
+        candidates.update(_console_script_paths(os.path.join(target_root, dirname)))
     for script_dir in script_dirs:
         candidates.update(_console_script_paths(script_dir))
     for path in candidates:
@@ -276,14 +326,10 @@ def _restore_backups(moved):
     return unrestored
 
 
-def _move_target_scripts(target_root, scripts_by_root):
+def _move_target_scripts(target_root, script_dir):
     # `pip --target` puts generated console scripts in target/bin (or
     # target/Scripts on Windows). Move them into the installation's normal
     # script directory so the `pio` command remains available.
-    target_scripts = scripts_by_root.get(target_root, set())
-    if not target_scripts:
-        target_scripts = {sysconfig.get_path("scripts")}
-    script_dir = sorted(target_scripts)[0]
     os.makedirs(script_dir, exist_ok=True)
     for dirname in ("bin", "Scripts"):
         source_dir = os.path.join(target_root, dirname)
@@ -321,8 +367,8 @@ def _download_upgrade_artifact(pkg_spec, python_exe, verbose, tmpdir):
 def _backup_install_paths(paths, backup_dir, moved):
     for index, path in enumerate(paths):
         backup_path = os.path.join(backup_dir, str(index))
-        shutil.move(path, backup_path)
         moved.append((path, backup_path))
+        shutil.move(path, backup_path)
 
 
 def _install_downloaded_core(artifact, python_exe, verbose, target_root):
@@ -369,7 +415,7 @@ def _replace_core_with_backup(artifact, python_exe, verbose, transaction):
         _backup_install_paths(install_paths, backup_dir, moved)
         install_started = True
         _install_downloaded_core(artifact, python_exe, verbose, state[4])
-        _move_target_scripts(state[4], state[2])
+        _move_target_scripts(state[4], state[5])
     except BaseException:  # pylint: disable=broad-exception-caught
         _rollback_upgrade(
             moved,
