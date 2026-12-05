@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from importlib.metadata import PackageNotFoundError
@@ -132,19 +134,54 @@ def is_stock_platformio_installed():
         return False
 
 
-def install_pioarduino_core(pkg_spec, python_exe, verbose):
-    # Both the stock `platformio` and the `pioarduino` distributions own files
-    # in the shared `platformio` package directory, so they must be removed
-    # together: a plain `pip install --upgrade` could leave stale stock files
-    # or skip the reinstall with "already satisfied". The replacement archive
-    # is downloaded before anything is removed, and the previously installed
-    # pioarduino release is restored if the installation fails.
-    try:
-        previous_version = get_dist_version("pioarduino")
-    except PackageNotFoundError:
-        previous_version = None
+def _pio_install_paths(python_exe):
+    # Paths owned by the pioarduino and stock platformio distributions: the
+    # shared `platformio` package, both dist-info dirs, and the console
+    # scripts entry points
+    output = subprocess.run(
+        [
+            python_exe,
+            "-c",
+            "import json, sysconfig; "
+            "print(json.dumps({"
+            "'purelib': sysconfig.get_paths()['purelib'], "
+            "'scripts': sysconfig.get_paths()['scripts']}))",
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout.decode()
+    env_paths = json.loads(output)
+    purelib = env_paths["purelib"]
+    scripts_dir = env_paths["scripts"]
+    paths = [os.path.join(purelib, "platformio")]
+    paths += glob.glob(os.path.join(purelib, "pioarduino-*.dist-info"))
+    paths += glob.glob(os.path.join(purelib, "platformio-*.dist-info"))
+    paths += glob.glob(os.path.join(purelib, "pioarduino*.egg-info"))
+    paths += glob.glob(os.path.join(purelib, "platformio*.egg-info"))
+    for name in ("pio", "platformio", "piodebuggdb"):
+        for suffix in ("", ".exe", "-script.py", ".py"):
+            path = os.path.join(scripts_dir, name + suffix)
+            if os.path.lexists(path):
+                paths.append(path)
+    return paths
 
+
+def _remove_install_path(path):
+    if os.path.islink(path) or os.path.isfile(path):
+        os.remove(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
+def install_pioarduino_core(pkg_spec, python_exe, verbose):
+    # Both the stock `platformio` and `pioarduino` distributions own files in
+    # the shared `platformio` package directory, so they are moved aside
+    # before installing: a plain `pip install --upgrade` could leave stale
+    # stock files or skip the reinstall with "already satisfied". The
+    # previous installation is restored if anything fails, preserving the
+    # working installation.
     with tempfile.TemporaryDirectory() as tmpdir:
+        # Prepare the replacement before touching the installation
         subprocess.run(
             [
                 python_exe,
@@ -160,28 +197,33 @@ def install_pioarduino_core(pkg_spec, python_exe, verbose):
             stdout=subprocess.PIPE if not verbose else None,
         )
         artifact = os.path.join(tmpdir, os.listdir(tmpdir)[0])
-        subprocess.run(
-            [python_exe, "-m", "pip", "uninstall", "-y", "platformio", "pioarduino"],
-            check=True,
-            stdout=subprocess.PIPE,
-        )
+
+        backup_dir = os.path.join(tmpdir, "backup")
+        os.mkdir(backup_dir)
+        install_paths = _pio_install_paths(python_exe)
+        moved = []
         try:
+            for index, path in enumerate(install_paths):
+                backup_path = os.path.join(backup_dir, str(index))
+                shutil.move(path, backup_path)
+                moved.append((path, backup_path))
             subprocess.run(
                 [python_exe, "-m", "pip", "install", artifact],
                 check=True,
                 stdout=subprocess.PIPE if not verbose else None,
             )
-        except subprocess.CalledProcessError:
-            restore_spec = (
-                "pioarduino==%s" % previous_version
-                if previous_version
-                else "pioarduino"
-            )
-            subprocess.run(
-                [python_exe, "-m", "pip", "install", restore_spec],
-                check=False,
-                stdout=subprocess.PIPE,
-            )
+        except Exception:
+            # Drop whatever the failed install left behind, then restore the
+            # previous installation
+            try:
+                leftover_paths = _pio_install_paths(python_exe)
+            except Exception:
+                leftover_paths = install_paths
+            for path in leftover_paths:
+                _remove_install_path(path)
+            for path, backup_path in moved:
+                if os.path.lexists(backup_path):
+                    shutil.move(backup_path, path)
             raise
 
 
