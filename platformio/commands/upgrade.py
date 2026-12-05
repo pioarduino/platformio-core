@@ -12,9 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import glob
 import json
+import os
 import re
+import shutil
 import subprocess
+import sys
+import sysconfig
+import tempfile
+from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import version as get_dist_version
 
 import click
 
@@ -24,11 +32,24 @@ from platformio.http import fetch_remote_content
 from platformio.package.manager.core import update_core_packages
 from platformio.proc import get_pythonexe_path
 
-PYPI_JSON_URL = "https://pypi.org/pypi/platformio/json"
-DEVELOP_ZIP_URL = "https://github.com/platformio/platformio-core/archive/develop.zip"
+PYPI_JSON_URL = "https://pypi.org/pypi/pioarduino/json"
+DEVELOP_ZIP_URL = "https://github.com/pioarduino/platformio-core/archive/pioarduino.zip"
 DEVELOP_INIT_SCRIPT_URL = (
-    "https://raw.githubusercontent.com/platformio/platformio-core"
-    "/develop/platformio/__init__.py"
+    "https://raw.githubusercontent.com/pioarduino/platformio-core"
+    "/pioarduino/platformio/__init__.py"
+)
+CONSOLE_SCRIPTS = ("pio", "platformio", "piodebuggdb")
+CONSOLE_SCRIPT_SUFFIXES = (
+    "",
+    ".exe",
+    ".exe.manifest",
+    "-script.py",
+    "-script.pyw",
+    ".py",
+    ".pyw",
+)
+CONSOLE_SCRIPT_FILENAMES = tuple(
+    script + suffix for script in CONSOLE_SCRIPTS for suffix in CONSOLE_SCRIPT_SUFFIXES
 )
 
 
@@ -42,12 +63,15 @@ def cli(dev, only_dependencies, verbose):
 
     update_core_packages()
 
+    stock_platformio_installed = is_stock_platformio_installed()
     if not dev and __version__ == get_latest_version():
-        return click.secho(
-            "You're up-to-date!\nPlatformIO %s is currently the "
-            "newest version available." % __version__,
-            fg="green",
-        )
+        if not stock_platformio_installed:
+            return click.secho(
+                "You're up-to-date!\nPlatformIO %s is currently the "
+                "newest version available." % __version__,
+                fg="green",
+            )
+        click.secho("Stock PlatformIO installation detected. Repairing...", fg="yellow")
 
     click.secho("Please wait while upgrading PlatformIO Core ...", fg="yellow")
 
@@ -56,42 +80,36 @@ def cli(dev, only_dependencies, verbose):
         isinstance(part, str) and not re.fullmatch(r"post\d+", part)
         for part in VERSION[3:]
     )
-    pkg_spec = DEVELOP_ZIP_URL if to_develop else "platformio"
+    pkg_spec = DEVELOP_ZIP_URL if to_develop else "pioarduino"
 
     try:
-        # PIO Core
-        subprocess.run(
-            [python_exe, "-m", "pip", "install", "--upgrade", pkg_spec],
-            check=True,
-            stdout=subprocess.PIPE if not verbose else None,
-        )
-
-        # PyPI dependencies
-        subprocess.run(
-            [python_exe, "-m", "platformio", "upgrade", "--only-dependencies"],
-            check=False,
-            stdout=subprocess.PIPE,
-        )
-
-        # Check version
-        output = subprocess.run(
-            [python_exe, "-m", "platformio", "--version"],
-            check=True,
-            stdout=subprocess.PIPE,
-        ).stdout.decode()
-        assert "version" in output
+        if stock_platformio_installed:
+            output = install_pioarduino_core(
+                pkg_spec,
+                python_exe,
+                verbose,
+                lambda: _validate_upgrade(python_exe),
+            )
+        else:
+            # PIO Core
+            subprocess.run(
+                [python_exe, "-m", "pip", "install", "--upgrade", pkg_spec],
+                check=True,
+                stdout=subprocess.PIPE if not verbose else None,
+            )
+            output = _validate_upgrade(python_exe)
         actual_version = output.split("version", 1)[1].strip()
         click.secho(
             "PlatformIO has been successfully upgraded to %s" % actual_version,
             fg="green",
         )
         click.echo("Release notes: ", nl=False)
-        click.secho("https://docs.platformio.org/en/latest/history.html", fg="cyan")
+        click.secho("https://github.com/pioarduino/platformio-core/releases", fg="cyan")
         if app.get_session_var("caller_id"):
             click.secho(
                 "Warning! Please restart IDE to affect PIO Home changes", fg="yellow"
             )
-    except (AssertionError, subprocess.CalledProcessError) as exc:
+    except (AssertionError, OSError, subprocess.CalledProcessError) as exc:
         click.secho(
             "\nWarning!!! Could not automatically upgrade the PlatformIO Core.",
             fg="red",
@@ -104,6 +122,362 @@ def cli(dev, only_dependencies, verbose):
         raise exception.ReturnErrorCode(1) from exc
 
     return True
+
+
+def is_stock_platformio_installed():
+    # The stock `platformio` distribution shares the `platformio` package
+    # directory with pioarduino and must not linger alongside it
+    try:
+        get_dist_version("platformio")
+        return True
+    except PackageNotFoundError:
+        return False
+
+
+def _console_script_paths(script_dir):
+    return (
+        os.path.join(script_dir, name + suffix)
+        for name in CONSOLE_SCRIPTS
+        for suffix in CONSOLE_SCRIPT_SUFFIXES
+    )
+
+
+def _script_uses_current_python(path):
+    try:
+        with open(path, "rb") as script:
+            shebang = script.readline().decode(errors="replace").strip()
+    except OSError:
+        return False
+    return shebang.startswith("#!") and os.path.normcase(
+        os.path.abspath(shebang[2:].strip())
+    ) == os.path.normcase(os.path.abspath(sys.executable))
+
+
+def _distribution_script_dirs(dist, dist_base, recorded):
+    script_dirs = set()
+    for file in recorded:
+        path = os.path.normpath(str(dist.locate_file(file)))
+        if not path.startswith(dist_base + os.sep):
+            script_dirs.add(os.path.dirname(path))
+
+    # If RECORD is missing or incomplete, use matching Python schemes and the
+    # active console script to find the script directory.
+    for scheme in sysconfig.get_scheme_names():
+        scheme_paths = sysconfig.get_paths(scheme=scheme)
+        if os.path.normcase(
+            os.path.normpath(scheme_paths.get("purelib", ""))
+        ) == os.path.normcase(dist_base):
+            script_dirs.add(scheme_paths["scripts"])
+    active_script = os.path.abspath(sys.argv[0])
+    if os.path.basename(active_script) in CONSOLE_SCRIPTS + tuple(
+        script + ".exe" for script in CONSOLE_SCRIPTS
+    ):
+        script_dirs.add(os.path.dirname(active_script))
+    if not recorded:
+        for script_dir in os.environ.get("PATH", "").split(os.pathsep):
+            if script_dir and any(
+                _script_uses_current_python(path)
+                for path in _console_script_paths(script_dir)
+            ):
+                script_dirs.add(os.path.normpath(script_dir))
+    return script_dirs
+
+
+def _distribution_install_paths(name):
+    try:
+        dist = distribution(name)
+    except PackageNotFoundError:
+        return None
+
+    dist_base = os.path.normpath(str(dist.locate_file("")))
+    recorded = dist.files or []
+    paths = {os.path.join(dist_base, "platformio")}
+    for file in recorded:
+        path = os.path.normpath(str(dist.locate_file(file)))
+        if not path.startswith(dist_base + os.sep):
+            # RECORD entries outside site-packages are normally generated
+            # console scripts.
+            paths.add(path)
+    for pattern in ("%s-*.dist-info" % name, "%s*.egg-info" % name):
+        paths.update(glob.glob(os.path.join(dist_base, pattern)))
+
+    script_dirs = _distribution_script_dirs(dist, dist_base, recorded)
+    for script_dir in script_dirs:
+        paths.update(
+            path for path in _console_script_paths(script_dir) if os.path.lexists(path)
+        )
+    return dist_base, paths, script_dirs
+
+
+def _preferred_script_dir(script_dirs):
+    if not script_dirs:
+        return None
+    active_script = os.path.abspath(sys.argv[0])
+    active_dir = os.path.dirname(active_script)
+    if os.path.basename(active_script) in CONSOLE_SCRIPT_FILENAMES:
+        if active_dir in script_dirs:
+            return active_dir
+    for script_dir in sorted(script_dirs):
+        if any(
+            os.path.lexists(os.path.join(script_dir, script))
+            for script in CONSOLE_SCRIPTS
+        ):
+            return script_dir
+    return sorted(script_dirs)[0]
+
+
+def _pio_install_state():
+    # The distributions share the `platformio` package. Back up that whole
+    # directory as well as metadata and recorded files outside the package.
+    paths = set()
+    install_roots = []
+    scripts_by_root = {}
+    target_script_dir = None
+    for name in ("platformio", "pioarduino"):
+        distribution_paths = _distribution_install_paths(name)
+        if not distribution_paths:
+            continue
+        dist_base, dist_paths, script_dirs = distribution_paths
+        install_roots.append(dist_base)
+        paths.update(dist_paths)
+        scripts_by_root.setdefault(dist_base, set()).update(script_dirs)
+        if target_script_dir is None:
+            target_script_dir = _preferred_script_dir(script_dirs)
+
+    # Prefer the stock distribution's location, which is the installation
+    # the repair was explicitly asked to replace.
+    target_root = install_roots[0] if install_roots else sysconfig.get_path("purelib")
+    if target_script_dir is None:
+        target_script_dir = sysconfig.get_path("scripts")
+    script_dirs = set().union(*scripts_by_root.values()) if scripts_by_root else set()
+    script_dirs.add(target_script_dir)
+    paths.update(
+        path
+        for path in _console_script_paths(target_script_dir)
+        if os.path.lexists(path)
+    )
+    return (
+        list(paths),
+        install_roots,
+        scripts_by_root,
+        script_dirs,
+        target_root,
+        target_script_dir,
+    )
+
+
+def _remove_install_path(path):
+    if os.path.islink(path) or os.path.isfile(path):
+        os.remove(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
+def _remove_install_leftovers(install_roots, script_dirs, target_root):
+    # Only remove files belonging to these distributions. In particular, do
+    # not recursively delete package roots that were not first backed up.
+    candidates = set()
+    for purelib in set(install_roots) | {target_root}:
+        candidates.add(os.path.join(purelib, "platformio"))
+        for pattern in (
+            "pioarduino-*.dist-info",
+            "platformio-*.dist-info",
+            "pioarduino*.egg-info",
+            "platformio*.egg-info",
+        ):
+            candidates.update(glob.glob(os.path.join(purelib, pattern)))
+    for dirname in ("bin", "Scripts"):
+        candidates.update(_console_script_paths(os.path.join(target_root, dirname)))
+    for script_dir in script_dirs:
+        candidates.update(_console_script_paths(script_dir))
+    for path in candidates:
+        if not os.path.lexists(path):
+            continue
+        try:
+            _remove_install_path(path)
+        except OSError as exc:
+            click.secho(
+                "Warning: could not remove leftover file %s: %s" % (path, exc),
+                fg="yellow",
+            )
+
+
+def _restore_backups(moved):
+    # Leave any backup that cannot be put back at its original path in place;
+    # the caller will retain and report the temporary directory in that case.
+    unrestored = []
+    for path, backup_path in moved:
+        if not os.path.lexists(backup_path):
+            continue
+        if os.path.lexists(path):
+            unrestored.append((path, backup_path))
+            continue
+        try:
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            shutil.move(backup_path, path)
+        except Exception:  # pylint: disable=broad-exception-caught
+            unrestored.append((path, backup_path))
+    return unrestored
+
+
+def _move_target_scripts(target_root, script_dir):
+    # `pip --target` puts generated console scripts in target/bin (or
+    # target/Scripts on Windows). Move them into the installation's normal
+    # script directory so the `pio` command remains available.
+    os.makedirs(script_dir, exist_ok=True)
+    for dirname in ("bin", "Scripts"):
+        source_dir = os.path.join(target_root, dirname)
+        if not os.path.isdir(source_dir):
+            continue
+        if os.path.normcase(os.path.realpath(source_dir)) == os.path.normcase(
+            os.path.realpath(script_dir)
+        ):
+            if not os.listdir(source_dir):
+                os.rmdir(source_dir)
+            continue
+        for name in os.listdir(source_dir):
+            if name in CONSOLE_SCRIPT_FILENAMES:
+                shutil.move(os.path.join(source_dir, name), script_dir)
+        try:
+            os.rmdir(source_dir)
+        except OSError:
+            pass
+
+
+def _download_upgrade_artifact(pkg_spec, python_exe, verbose, tmpdir):
+    download_dir = os.path.join(tmpdir, "download")
+    os.mkdir(download_dir)
+    subprocess.run(
+        [
+            python_exe,
+            "-m",
+            "pip",
+            "download",
+            "--no-deps",
+            "-d",
+            download_dir,
+            pkg_spec,
+        ],
+        check=True,
+        stdout=subprocess.PIPE if not verbose else None,
+    )
+    return os.path.join(download_dir, os.listdir(download_dir)[0])
+
+
+def _backup_install_paths(paths, backup_dir, moved):
+    for index, path in enumerate(paths):
+        backup_path = os.path.join(backup_dir, str(index))
+        moved.append((path, backup_path))
+        shutil.move(path, backup_path)
+
+
+def _install_downloaded_core(artifact, python_exe, verbose, target_root):
+    subprocess.run(
+        [
+            python_exe,
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "--no-deps",
+            "--no-warn-script-location",
+            "--target",
+            target_root,
+            artifact,
+        ],
+        check=True,
+        stdout=subprocess.PIPE if not verbose else None,
+    )
+
+
+def _rollback_upgrade(moved, state, install_started, tmpdir, retain_tmpdir):
+    if install_started:
+        _remove_install_leftovers(state[1], state[3], state[4])
+    unrestored = _restore_backups(moved)
+    if unrestored:
+        retain_tmpdir[0] = True
+        click.secho(
+            "Some previous installation files could not be restored. "
+            "Their backups were retained in %s" % tmpdir,
+            fg="yellow",
+        )
+
+
+def _replace_core_with_backup(artifact, python_exe, verbose, transaction):
+    # Move the shared distribution files out of the way so pip cannot leave
+    # stale stock files or skip the reinstall as "already satisfied".
+    state = _pio_install_state()
+    install_paths = [path for path in state[0] if os.path.lexists(path)]
+    moved = []
+    install_started = False
+    backup_dir = transaction["backup_dir"]
+    try:
+        _backup_install_paths(install_paths, backup_dir, moved)
+        install_started = True
+        _install_downloaded_core(artifact, python_exe, verbose, state[4])
+        _move_target_scripts(state[4], state[5])
+        return transaction["validate_install"]()
+    except BaseException:  # pylint: disable=broad-exception-caught
+        _rollback_upgrade(
+            moved,
+            state,
+            install_started,
+            transaction["tmpdir"],
+            transaction["retain_tmpdir"],
+        )
+        raise
+
+
+def _run_upgrade_transaction(pkg_spec, python_exe, verbose, validate_install):
+    tmpdir = tempfile.mkdtemp(prefix="pioarduino-core-upgrade-")
+    retain_tmpdir = [False]
+    try:
+        # Prepare the replacement before touching the installation
+        artifact = _download_upgrade_artifact(pkg_spec, python_exe, verbose, tmpdir)
+        backup_dir = os.path.join(tmpdir, "backup")
+        os.mkdir(backup_dir)
+        transaction = {
+            "backup_dir": backup_dir,
+            "tmpdir": tmpdir,
+            "retain_tmpdir": retain_tmpdir,
+            "validate_install": validate_install,
+        }
+        return _replace_core_with_backup(artifact, python_exe, verbose, transaction)
+    finally:
+        if not retain_tmpdir[0]:
+            try:
+                shutil.rmtree(tmpdir)
+            except OSError as exc:
+                click.secho(
+                    "Warning: could not remove temporary upgrade files %s: %s"
+                    % (tmpdir, exc),
+                    fg="yellow",
+                )
+
+
+def install_pioarduino_core(pkg_spec, python_exe, verbose, validate_install):
+    # The previous installation is restored from local backups if the update
+    # or its validation fails; recovery does not need another package-index lookup.
+    return _run_upgrade_transaction(pkg_spec, python_exe, verbose, validate_install)
+
+
+def _validate_upgrade(python_exe):
+    # Keep the transaction backup until dependencies have been upgraded and
+    # the installed core can report its version successfully.
+    subprocess.run(
+        [python_exe, "-m", "platformio", "upgrade", "--only-dependencies"],
+        check=True,
+        stdout=subprocess.PIPE,
+    )
+    output = subprocess.run(
+        [python_exe, "-m", "platformio", "--version"],
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout.decode()
+    assert "version" in output
+    return output
 
 
 def upgrade_pip_dependencies(verbose):
