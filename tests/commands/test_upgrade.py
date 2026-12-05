@@ -14,6 +14,7 @@
 
 import os
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 from platformio.commands import upgrade as upgrade_module
@@ -83,7 +84,7 @@ def _setup_fake_env(tmp_path):
     return sitepackages, scripts
 
 
-def _fake_distribution(sitepackages, files=None):
+def _fake_distribution(sitepackages, files=None, distribution_roots=None):
     if files is None:
         files = [
             "platformio/__init__.py",
@@ -96,7 +97,7 @@ def _fake_distribution(sitepackages, files=None):
             "../../../bin/piodebuggdb",
         ]
     dists = {
-        name: _FakeDist(str(sitepackages), files)
+        name: _FakeDist(str((distribution_roots or {}).get(name, sitepackages)), files)
         for name in ("pioarduino", "platformio")
     }
 
@@ -108,9 +109,14 @@ def _fake_distribution(sitepackages, files=None):
     return fake_distribution
 
 
-def _migration_mocks(monkeypatch, sitepackages, calls, on_install, files=None):
+def _migration_mocks(
+    monkeypatch, sitepackages, calls, on_install, distribution_config=None
+):
+    distribution_config = distribution_config or {}
     monkeypatch.setattr(
-        upgrade_module, "distribution", _fake_distribution(sitepackages, files)
+        upgrade_module,
+        "distribution",
+        _fake_distribution(sitepackages, **distribution_config),
     )
 
     def mock_dist_version(name):
@@ -128,7 +134,8 @@ def _migration_mocks(monkeypatch, sitepackages, calls, on_install, files=None):
                 f.write(b"")
             return SimpleNamespace(stdout=b"")
         if "install" in args:
-            on_install(sitepackages, args[-1])
+            target = Path(args[args.index("--target") + 1])
+            on_install(target, args[-1])
         return SimpleNamespace(stdout=b"PlatformIO version 6.2.1")
 
     monkeypatch.setattr(upgrade_module.subprocess, "run", mock_run)
@@ -192,7 +199,7 @@ def test_failed_install_restores_previous_installation(
     # Simulate files not listed in RECORD and ensure rollback preserves them.
     (sitepackages / "platformio" / "custom.py").write_text("CUSTOM = True\n")
     monkeypatch.setattr(upgrade_module.sys, "argv", [str(scripts / "pio")])
-    _migration_mocks(monkeypatch, sitepackages, calls, failing_install, files=[])
+    _migration_mocks(monkeypatch, sitepackages, calls, failing_install, {"files": []})
 
     result = clirunner.invoke(upgrade_module.cli)
 
@@ -212,20 +219,55 @@ def test_failed_install_restores_previous_installation(
         assert (scripts / name).exists()
 
 
-def test_failed_install_cleanup_covers_each_install_root(tmp_path):
-    install_roots = [tmp_path / "user-site", tmp_path / "system-site"]
-    for root in install_roots:
+def test_failed_install_cleanup_covers_each_install_root(
+    clirunner, monkeypatch, tmp_path
+):
+    _patch_common(monkeypatch)
+    stock_root = tmp_path / "user-site"
+    pioarduino_root = tmp_path / "system-site"
+    distribution_roots = {
+        "platformio": stock_root,
+        "pioarduino": pioarduino_root,
+    }
+    for root, metadata in (
+        (stock_root, "platformio-6.2.0.dist-info"),
+        (pioarduino_root, "pioarduino-6.2.0.post1.dist-info"),
+    ):
         (root / "platformio").mkdir(parents=True)
-        (root / "platformio" / "partial.tmp").write_text("x")
-        (root / "pioarduino-9.9.9.dist-info").mkdir()
+        (root / "platformio" / "__init__.py").write_text("ORIGINAL = True\n")
+        (root / metadata).mkdir()
+        (root / metadata / "METADATA").write_text("Name: pio\n")
 
-    upgrade_module._remove_install_leftovers(
-        [str(root) for root in install_roots], set(), str(install_roots[0])
+    calls = []
+
+    def failing_install(target_root, _artifact):
+        for root in (target_root, pioarduino_root):
+            (root / "platformio").mkdir(exist_ok=True)
+            (root / "platformio" / "partial.tmp").write_text("x")
+        (pioarduino_root / "pioarduino-9.9.9.dist-info").mkdir()
+        raise subprocess.CalledProcessError(1, ["pip", "install"])
+
+    _migration_mocks(
+        monkeypatch,
+        stock_root,
+        calls,
+        failing_install,
+        {"files": [], "distribution_roots": distribution_roots},
     )
 
-    for root in install_roots:
-        assert not (root / "platformio").exists()
-        assert not (root / "pioarduino-9.9.9.dist-info").exists()
+    result = clirunner.invoke(upgrade_module.cli)
+
+    assert result.exit_code == 1, result.output
+    for root, metadata in (
+        (stock_root, "platformio-6.2.0.dist-info"),
+        (pioarduino_root, "pioarduino-6.2.0.post1.dist-info"),
+    ):
+        assert (root / "platformio" / "__init__.py").read_text() == (
+            "ORIGINAL = True\n"
+        )
+        assert not (root / "platformio" / "partial.tmp").exists()
+        assert (root / metadata / "METADATA").exists()
+    assert not (pioarduino_root / "pioarduino-9.9.9.dist-info").exists()
 
 
 def test_unrestored_backups_are_retained_when_cleanup_fails(
@@ -246,15 +288,15 @@ def test_unrestored_backups_are_retained_when_cleanup_fails(
         retained_dir.mkdir()
         return str(retained_dir)
 
-    remove_install_path = upgrade_module._remove_install_path
+    remove_directory = upgrade_module.shutil.rmtree
 
-    def fail_package_cleanup(path):
+    def fail_package_cleanup(path, *args, **kwargs):
         if path == str(sitepackages / "platformio"):
             raise OSError("simulated cleanup failure")
-        remove_install_path(path)
+        remove_directory(path, *args, **kwargs)
 
     monkeypatch.setattr(upgrade_module.tempfile, "mkdtemp", make_temp_dir)
-    monkeypatch.setattr(upgrade_module, "_remove_install_path", fail_package_cleanup)
+    monkeypatch.setattr(upgrade_module.shutil, "rmtree", fail_package_cleanup)
     _migration_mocks(monkeypatch, sitepackages, calls, failing_install)
 
     result = clirunner.invoke(upgrade_module.cli)
