@@ -84,6 +84,26 @@ def _setup_fake_env(tmp_path):
     return sitepackages, scripts
 
 
+def _isolate_script_discovery(monkeypatch, script_dir, purelib, path_dirs=None):
+    monkeypatch.setattr(
+        upgrade_module.sys,
+        "argv",
+        [upgrade_module.sys.executable, "-m", "platformio"],
+    )
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, path_dirs or [])))
+    monkeypatch.setattr(upgrade_module.sysconfig, "get_scheme_names", lambda: ("test",))
+    monkeypatch.setattr(
+        upgrade_module.sysconfig,
+        "get_paths",
+        lambda scheme: {"purelib": str(purelib), "scripts": str(script_dir)},
+    )
+    monkeypatch.setattr(
+        upgrade_module.sysconfig,
+        "get_path",
+        lambda name: str(script_dir if name == "scripts" else purelib),
+    )
+
+
 def _fake_distribution(
     sitepackages, files=None, distribution_roots=None, distribution_files=None
 ):
@@ -244,10 +264,7 @@ def test_failed_install_restores_previous_installation(
     script_content = "#!%s\n" % upgrade_module.sys.executable
     for name in ("pio", "platformio", "piodebuggdb"):
         (scripts / name).write_text(script_content)
-    monkeypatch.setattr(
-        upgrade_module.sys, "argv", [upgrade_module.sys.executable, "-m", "platformio"]
-    )
-    monkeypatch.setenv("PATH", str(scripts))
+    _isolate_script_discovery(monkeypatch, scripts, sitepackages, [scripts])
     _migration_mocks(monkeypatch, sitepackages, calls, failing_install, {"files": []})
 
     result = clirunner.invoke(upgrade_module.cli)
@@ -269,16 +286,63 @@ def test_failed_install_restores_previous_installation(
         assert not (sitepackages / "bin" / name).exists()
 
 
+def test_recordless_python_module_preserves_other_venv_scripts(
+    clirunner, monkeypatch, tmp_path
+):
+    _patch_common(monkeypatch)
+    sitepackages, scripts = _setup_fake_env(tmp_path)
+    other_scripts = tmp_path / "aaa-other-venv" / "bin"
+    other_scripts.mkdir(parents=True)
+    other_python = other_scripts / "python"
+    current_script = "#!%s\n" % upgrade_module.sys.executable
+    other_script = "#!%s\n# other environment\n" % other_python
+    for name in ("pio", "platformio", "piodebuggdb"):
+        (scripts / name).write_text(current_script)
+        (other_scripts / name).write_text(other_script)
+    _isolate_script_discovery(
+        monkeypatch, scripts, sitepackages, [other_scripts, scripts]
+    )
+
+    # Model two venv interpreters that resolve to the same shared binary.
+    realpath = upgrade_module.os.path.realpath
+
+    def shared_base_python(path, *args, **kwargs):
+        if os.path.abspath(path) == os.path.abspath(other_python):
+            return realpath(upgrade_module.sys.executable, *args, **kwargs)
+        return realpath(path, *args, **kwargs)
+
+    monkeypatch.setattr(upgrade_module.os.path, "realpath", shared_base_python)
+    calls = []
+
+    def simulate_install(target_root, _artifact):
+        package_dir = target_root / "platformio"
+        package_dir.mkdir()
+        (package_dir / "__init__.py").write_text("NEW = True\n")
+        metadata_dir = target_root / "pioarduino-6.2.1.dist-info"
+        metadata_dir.mkdir()
+        (metadata_dir / "METADATA").write_text("Name: pioarduino\n")
+        target_scripts = target_root / "bin"
+        target_scripts.mkdir()
+        for name in ("pio", "platformio", "piodebuggdb"):
+            (target_scripts / name).write_text("new script\n")
+
+    _migration_mocks(monkeypatch, sitepackages, calls, simulate_install, {"files": []})
+
+    result = clirunner.invoke(upgrade_module.cli)
+
+    assert result.exit_code == 0, result.output
+    for name in ("pio", "platformio", "piodebuggdb"):
+        assert (scripts / name).read_text() == "new script\n"
+        assert (other_scripts / name).read_text() == other_script
+
+
 def test_script_relocation_failure_cleans_new_scripts(clirunner, monkeypatch, tmp_path):
     _patch_common(monkeypatch)
     sitepackages, scripts = _setup_fake_env(tmp_path)
     script_content = "#!%s\n" % upgrade_module.sys.executable
     for name in ("pio", "platformio", "piodebuggdb"):
         (scripts / name).write_text(script_content)
-    monkeypatch.setattr(
-        upgrade_module.sys, "argv", [upgrade_module.sys.executable, "-m", "platformio"]
-    )
-    monkeypatch.setenv("PATH", str(scripts))
+    _isolate_script_discovery(monkeypatch, scripts, sitepackages, [scripts])
     calls = []
 
     def simulate_install(target_root, _artifact):
@@ -315,6 +379,82 @@ def test_script_relocation_failure_cleans_new_scripts(clirunner, monkeypatch, tm
         assert not (sitepackages / "bin" / name).exists()
 
 
+def test_version_failure_restores_fallback_destination_scripts(
+    clirunner, monkeypatch, tmp_path
+):
+    _patch_common(monkeypatch)
+    sitepackages = _setup_fake_env(tmp_path)[0]
+    destination_scripts = sitepackages / "bin"
+    destination_scripts.mkdir()
+    script_names = ("pio", "platformio", "piodebuggdb")
+    for name in script_names:
+        (destination_scripts / name).write_text("original %s\n" % name)
+    _isolate_script_discovery(monkeypatch, destination_scripts, sitepackages, [])
+
+    def make_temp_dir(prefix):
+        assert prefix == "pioarduino-core-upgrade-"
+        (tmp_path / "version-check-backup").mkdir()
+        return str(tmp_path / "version-check-backup")
+
+    def simulate_install(target_root, _artifact):
+        package_dir = target_root / "platformio"
+        package_dir.mkdir()
+        (package_dir / "__init__.py").write_text("NEW = True\n")
+        metadata_dir = target_root / "pioarduino-6.2.1.dist-info"
+        metadata_dir.mkdir()
+        (metadata_dir / "METADATA").write_text("Name: pioarduino\n")
+        for name in script_names:
+            (target_root / "bin" / name).write_text("new script\n")
+
+    _migration_mocks(monkeypatch, sitepackages, [], simulate_install, {"files": []})
+    mock_run = upgrade_module.subprocess.run
+
+    def fail_version_validation(args, **kwargs):
+        if "--version" in args:
+            backup_dir = tmp_path / "version-check-backup" / "backup"
+            assert backup_dir.exists()
+            assert any(backup_dir.iterdir())
+            raise subprocess.CalledProcessError(1, args)
+        return mock_run(args, **kwargs)  # pylint: disable=subprocess-run-check
+
+    monkeypatch.setattr(upgrade_module.tempfile, "mkdtemp", make_temp_dir)
+    monkeypatch.setattr(upgrade_module.subprocess, "run", fail_version_validation)
+
+    result = clirunner.invoke(upgrade_module.cli)
+
+    assert result.exit_code == 1, result.output
+    for name in script_names:
+        assert (destination_scripts / name).read_text() == "original %s\n" % name
+    assert (sitepackages / "platformio" / "__init__.py").read_text() == (
+        "ORIGINAL = True\n"
+    )
+    assert not (sitepackages / "pioarduino-6.2.1.dist-info").exists()
+    assert not (tmp_path / "version-check-backup").exists()
+
+
+def test_empty_target_script_directory_is_removed(clirunner, monkeypatch, tmp_path):
+    _patch_common(monkeypatch)
+    sitepackages, _scripts = _setup_fake_env(tmp_path)
+    destination_scripts = sitepackages / "bin"
+    _isolate_script_discovery(monkeypatch, destination_scripts, sitepackages, [])
+    calls = []
+
+    def simulate_install(target_root, _artifact):
+        package_dir = target_root / "platformio"
+        package_dir.mkdir()
+        (package_dir / "__init__.py").write_text("NEW = True\n")
+        metadata_dir = target_root / "pioarduino-6.2.1.dist-info"
+        metadata_dir.mkdir()
+        (metadata_dir / "METADATA").write_text("Name: pioarduino\n")
+
+    _migration_mocks(monkeypatch, sitepackages, calls, simulate_install, {"files": []})
+
+    result = clirunner.invoke(upgrade_module.cli)
+
+    assert result.exit_code == 0, result.output
+    assert not destination_scripts.exists()
+
+
 def test_failed_install_cleanup_covers_each_install_root(
     clirunner, monkeypatch, tmp_path
 ):
@@ -325,6 +465,9 @@ def test_failed_install_cleanup_covers_each_install_root(
         "platformio": stock_root,
         "pioarduino": pioarduino_root,
     }
+    scripts = tmp_path / "isolated-scripts"
+    scripts.mkdir()
+    _isolate_script_discovery(monkeypatch, scripts, stock_root, [scripts])
     for root, metadata in (
         (stock_root, "platformio-6.2.0.dist-info"),
         (pioarduino_root, "pioarduino-6.2.0.post1.dist-info"),

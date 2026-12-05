@@ -84,7 +84,12 @@ def cli(dev, only_dependencies, verbose):
 
     try:
         if stock_platformio_installed:
-            install_pioarduino_core(pkg_spec, python_exe, verbose)
+            output = install_pioarduino_core(
+                pkg_spec,
+                python_exe,
+                verbose,
+                lambda: _validate_upgrade(python_exe),
+            )
         else:
             # PIO Core
             subprocess.run(
@@ -92,21 +97,7 @@ def cli(dev, only_dependencies, verbose):
                 check=True,
                 stdout=subprocess.PIPE if not verbose else None,
             )
-
-        # PyPI dependencies
-        subprocess.run(
-            [python_exe, "-m", "platformio", "upgrade", "--only-dependencies"],
-            check=False,
-            stdout=subprocess.PIPE,
-        )
-
-        # Check version
-        output = subprocess.run(
-            [python_exe, "-m", "platformio", "--version"],
-            check=True,
-            stdout=subprocess.PIPE,
-        ).stdout.decode()
-        assert "version" in output
+            output = _validate_upgrade(python_exe)
         actual_version = output.split("version", 1)[1].strip()
         click.secho(
             "PlatformIO has been successfully upgraded to %s" % actual_version,
@@ -158,8 +149,8 @@ def _script_uses_current_python(path):
     except OSError:
         return False
     return shebang.startswith("#!") and os.path.normcase(
-        os.path.realpath(shebang[2:].strip())
-    ) == os.path.normcase(os.path.realpath(sys.executable))
+        os.path.abspath(shebang[2:].strip())
+    ) == os.path.normcase(os.path.abspath(sys.executable))
 
 
 def _distribution_script_dirs(dist, dist_base, recorded):
@@ -260,6 +251,11 @@ def _pio_install_state():
         target_script_dir = sysconfig.get_path("scripts")
     script_dirs = set().union(*scripts_by_root.values()) if scripts_by_root else set()
     script_dirs.add(target_script_dir)
+    paths.update(
+        path
+        for path in _console_script_paths(target_script_dir)
+        if os.path.lexists(path)
+    )
     return (
         list(paths),
         install_roots,
@@ -334,6 +330,12 @@ def _move_target_scripts(target_root, script_dir):
     for dirname in ("bin", "Scripts"):
         source_dir = os.path.join(target_root, dirname)
         if not os.path.isdir(source_dir):
+            continue
+        if os.path.normcase(os.path.realpath(source_dir)) == os.path.normcase(
+            os.path.realpath(script_dir)
+        ):
+            if not os.listdir(source_dir):
+                os.rmdir(source_dir)
             continue
         for name in os.listdir(source_dir):
             if name in CONSOLE_SCRIPT_FILENAMES:
@@ -416,6 +418,7 @@ def _replace_core_with_backup(artifact, python_exe, verbose, transaction):
         install_started = True
         _install_downloaded_core(artifact, python_exe, verbose, state[4])
         _move_target_scripts(state[4], state[5])
+        return transaction["validate_install"]()
     except BaseException:  # pylint: disable=broad-exception-caught
         _rollback_upgrade(
             moved,
@@ -427,7 +430,7 @@ def _replace_core_with_backup(artifact, python_exe, verbose, transaction):
         raise
 
 
-def _run_upgrade_transaction(pkg_spec, python_exe, verbose):
+def _run_upgrade_transaction(pkg_spec, python_exe, verbose, validate_install):
     tmpdir = tempfile.mkdtemp(prefix="pioarduino-core-upgrade-")
     retain_tmpdir = [False]
     try:
@@ -439,8 +442,9 @@ def _run_upgrade_transaction(pkg_spec, python_exe, verbose):
             "backup_dir": backup_dir,
             "tmpdir": tmpdir,
             "retain_tmpdir": retain_tmpdir,
+            "validate_install": validate_install,
         }
-        _replace_core_with_backup(artifact, python_exe, verbose, transaction)
+        return _replace_core_with_backup(artifact, python_exe, verbose, transaction)
     finally:
         if not retain_tmpdir[0]:
             try:
@@ -453,10 +457,27 @@ def _run_upgrade_transaction(pkg_spec, python_exe, verbose):
                 )
 
 
-def install_pioarduino_core(pkg_spec, python_exe, verbose):
+def install_pioarduino_core(pkg_spec, python_exe, verbose, validate_install):
     # The previous installation is restored from local backups if the update
-    # fails; no second package-index lookup is needed for recovery.
-    _run_upgrade_transaction(pkg_spec, python_exe, verbose)
+    # or its validation fails; recovery does not need another package-index lookup.
+    return _run_upgrade_transaction(pkg_spec, python_exe, verbose, validate_install)
+
+
+def _validate_upgrade(python_exe):
+    # Keep the transaction backup until dependencies have been upgraded and
+    # the installed core can report its version successfully.
+    subprocess.run(
+        [python_exe, "-m", "platformio", "upgrade", "--only-dependencies"],
+        check=False,
+        stdout=subprocess.PIPE,
+    )
+    output = subprocess.run(
+        [python_exe, "-m", "platformio", "--version"],
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout.decode()
+    assert "version" in output
+    return output
 
 
 def upgrade_pip_dependencies(verbose):
