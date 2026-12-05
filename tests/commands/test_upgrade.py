@@ -176,7 +176,7 @@ def test_failed_install_restores_previous_installation(
     sitepackages, scripts = _setup_fake_env(tmp_path)
     calls = []
 
-    def failing_install(sitepackages, artifact):
+    def failing_install(sitepackages, _artifact):
         # simulate a partial install before the failure
         pkg_dir = sitepackages / "platformio"
         pkg_dir.mkdir(exist_ok=True)
