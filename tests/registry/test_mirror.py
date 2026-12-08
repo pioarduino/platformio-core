@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Optional, Tuple, Type
 import pytest
 
 from platformio.cache import ContentCache
+from platformio.http import HTTPSessionIterator
+from platformio.package.download import FileDownloader
 from platformio.registry import mirror
 from platformio.registry.mirror import RegistryFileMirrorIterator
 
@@ -178,3 +180,11 @@ def test_head_response_caches_mirror_header(
     cached = json.loads(fake_cache._store[ContentCache.key_from_args("head", url, [])])
     assert cached["X-PIO-Mirror"] == "mirror-a"
     assert cached["Location"] == "https://mirror-a.example.com/tool.tar.gz"
+
+
+def test_http_retries_do_not_wait_for_retry_after_header() -> None:
+    retry = HTTPSessionIterator(["https://example.com"]).retry
+
+    assert not retry.respect_retry_after_header
+    assert 429 not in FileDownloader.RETRY.status_forcelist
+    assert not FileDownloader.RETRY.respect_retry_after_header

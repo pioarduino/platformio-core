@@ -382,9 +382,7 @@ def _install_downloaded_core(artifact, python_exe, verbose, staging_root):
     )
 
 
-def _commit_staged_install(
-    staging_root, target_root, script_dir, backup_dir, moved, installed_paths
-):
+def _commit_staged_install(staging_root, target_root, script_dir, transaction):
     staged_entries = [
         name for name in os.listdir(staging_root) if name not in ("bin", "Scripts")
     ]
@@ -414,25 +412,25 @@ def _commit_staged_install(
             staged_scripts.append((source, destination))
             destinations.add(destination)
 
-    _backup_install_paths(sorted(destinations), backup_dir, moved)
+    _backup_install_paths(
+        sorted(destinations), transaction["backup_dir"], transaction["moved"]
+    )
 
     for name in staged_entries:
         source = os.path.join(staging_root, name)
         destination = os.path.join(target_root, name)
-        installed_paths.append(destination)
+        transaction["installed_paths"].append(destination)
         shutil.move(source, destination)
 
     if staged_scripts:
         os.makedirs(script_dir, exist_ok=True)
         for source, destination in staged_scripts:
-            installed_paths.append(destination)
+            transaction["installed_paths"].append(destination)
             shutil.move(source, destination)
 
 
-def _rollback_upgrade(
-    moved, installed_paths, state, install_started, tmpdir, retain_tmpdir
-):
-    for path in reversed(installed_paths):
+def _rollback_upgrade(state, install_started, transaction):
+    for path in reversed(transaction["installed_paths"]):
         if not os.path.lexists(path):
             continue
         try:
@@ -445,12 +443,12 @@ def _rollback_upgrade(
             )
     if install_started:
         _remove_install_leftovers(state[1], state[3], state[4])
-    unrestored = _restore_backups(moved)
+    unrestored = _restore_backups(transaction["moved"])
     if unrestored:
-        retain_tmpdir[0] = True
+        transaction["retain_tmpdir"][0] = True
         click.secho(
             "Some previous installation files could not be restored. "
-            "Their backups were retained in %s" % tmpdir,
+            "Their backups were retained in %s" % transaction["tmpdir"],
             fg="yellow",
         )
 
@@ -460,36 +458,28 @@ def _replace_core_with_backup(artifact, python_exe, verbose, transaction):
     # files so the stock distribution cannot leave stale package contents.
     state = _pio_install_state()
     install_paths = [path for path in state[0] if os.path.lexists(path)]
-    moved = []
-    installed_paths = []
+    transaction["moved"] = []
+    transaction["installed_paths"] = []
     install_started = False
-    backup_dir = transaction["backup_dir"]
     try:
         staging_root = os.path.join(transaction["tmpdir"], "staged")
         os.mkdir(staging_root)
         _install_downloaded_core(artifact, python_exe, verbose, staging_root)
         # Do not touch the live installation until pip has resolved and staged
         # the Core wheel and its complete dependency set successfully.
-        _backup_install_paths(install_paths, backup_dir, moved)
+        _backup_install_paths(
+            install_paths, transaction["backup_dir"], transaction["moved"]
+        )
         install_started = True
         _commit_staged_install(
             staging_root,
             state[4],
             state[5],
-            backup_dir,
-            moved,
-            installed_paths,
+            transaction,
         )
         return transaction["validate_install"]()
     except BaseException:  # pylint: disable=broad-exception-caught
-        _rollback_upgrade(
-            moved,
-            installed_paths,
-            state,
-            install_started,
-            transaction["tmpdir"],
-            transaction["retain_tmpdir"],
-        )
+        _rollback_upgrade(state, install_started, transaction)
         raise
 
 

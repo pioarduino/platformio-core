@@ -243,6 +243,37 @@ def _migration_mocks(
     monkeypatch.setattr(upgrade_module.subprocess, "run", mock_run)
 
 
+def _assert_stock_install_migrated(result, calls, install_paths):
+    sitepackages, scripts, pioarduino_scripts, old_requests_info = install_paths
+    assert result.exit_code == 0, result.output
+    assert _pip_calls(calls, "download")
+    assert not _pip_calls(calls, "uninstall")
+    install_calls = _pip_calls(calls, "install")
+    assert install_calls
+    assert "--upgrade-strategy" in install_calls[0]
+    assert install_calls[0][install_calls[0].index("--upgrade-strategy") + 1] == "eager"
+    assert "--no-deps" not in install_calls[0]
+    assert "--ignore-installed" in install_calls[0]
+    assert any(part.endswith(".whl") for part in install_calls[0])
+    staged_target = Path(install_calls[0][install_calls[0].index("--target") + 1])
+    assert staged_target.name == "staged"
+    assert staged_target.parent != sitepackages
+    assert (sitepackages / "platformio" / "__init__.py").read_text() == ("NEW = True\n")
+    assert not (sitepackages / "bin").exists()
+    for name in ("pio", "platformio", "piodebuggdb"):
+        assert (scripts / name).read_text() == "#!/bin/sh\n"
+        assert not (pioarduino_scripts / name).exists()
+    assert (sitepackages / "pioarduino-6.2.1.dist-info" / "METADATA").exists()
+    assert not (sitepackages / "pioarduino-6.2.0.post1.dist-info" / "METADATA").exists()
+    assert not (sitepackages / "platformio-6.2.0.dist-info" / "METADATA").exists()
+    assert (
+        sitepackages / "requests" / "__init__.py"
+    ).read_text() == "VERSION = 'new'\n"
+    assert not old_requests_info.exists()
+    assert len(list(sitepackages.glob("requests-*.dist-info"))) == 1
+    assert (sitepackages / "requests-2.32.0.dist-info" / "METADATA").exists()
+
+
 def test_stock_platformio_triggers_clean_reinstall(clirunner, monkeypatch, tmp_path):
     _patch_common(monkeypatch)
     sitepackages, scripts = _setup_fake_env(tmp_path)
@@ -309,34 +340,11 @@ def test_stock_platformio_triggers_clean_reinstall(clirunner, monkeypatch, tmp_p
     )
 
     result = clirunner.invoke(upgrade_module.cli)
-
-    assert result.exit_code == 0, result.output
-    assert _pip_calls(calls, "download")
-    assert not _pip_calls(calls, "uninstall")
-    install_calls = _pip_calls(calls, "install")
-    assert install_calls
-    assert "--upgrade-strategy" in install_calls[0]
-    assert install_calls[0][install_calls[0].index("--upgrade-strategy") + 1] == "eager"
-    assert "--no-deps" not in install_calls[0]
-    assert "--ignore-installed" in install_calls[0]
-    assert any(part.endswith(".whl") for part in install_calls[0])
-    staged_target = Path(install_calls[0][install_calls[0].index("--target") + 1])
-    assert staged_target.name == "staged"
-    assert staged_target.parent != sitepackages
-    assert (sitepackages / "platformio" / "__init__.py").read_text() == ("NEW = True\n")
-    assert not (sitepackages / "bin").exists()
-    for name in ("pio", "platformio", "piodebuggdb"):
-        assert (scripts / name).read_text() == "#!/bin/sh\n"
-        assert not (pioarduino_scripts / name).exists()
-    assert (sitepackages / "pioarduino-6.2.1.dist-info" / "METADATA").exists()
-    assert not (sitepackages / "pioarduino-6.2.0.post1.dist-info" / "METADATA").exists()
-    assert not (sitepackages / "platformio-6.2.0.dist-info" / "METADATA").exists()
-    assert (
-        sitepackages / "requests" / "__init__.py"
-    ).read_text() == "VERSION = 'new'\n"
-    assert not old_requests_info.exists()
-    assert len(list(sitepackages.glob("requests-*.dist-info"))) == 1
-    assert (sitepackages / "requests-2.32.0.dist-info" / "METADATA").exists()
+    _assert_stock_install_migrated(
+        result,
+        calls,
+        (sitepackages, scripts, pioarduino_scripts, old_requests_info),
+    )
 
 
 def test_failed_install_restores_previous_installation(

@@ -765,15 +765,34 @@ def test_uninstall(isolated_pio_core, tmpdir_factory):
 
     assert not lm.get_installed()
 
-    # test uninstall dependencies
-    assert lm.install("AsyncMqttClient-esphome")
+    # test uninstall dependencies using local packages to avoid registry IO
+    dependency_names = ("AsyncTCP-esphome", "esphome-helpers")
+    for name in dependency_names:
+        pkg_dir = tmp_dir.join(name).mkdir()
+        pkg_dir.join("library.json").write(
+            json.dumps({"name": name, "version": "1.0.0"})
+        )
+        assert lm.install_from_uri("file://%s" % pkg_dir, name)
+
+    pkg_dir = tmp_dir.join("AsyncMqttClient-esphome").mkdir()
+    pkg_dir.join("library.json").write(
+        json.dumps(
+            {
+                "name": "AsyncMqttClient-esphome",
+                "version": "0.8.6",
+                "dependencies": {name: "*" for name in dependency_names},
+            }
+        )
+    )
+    root_spec = "file://%s" % pkg_dir
+    assert lm.install(root_spec)
     assert len(lm.get_installed()) == 3
     assert lm.uninstall("AsyncMqttClient-esphome", skip_dependencies=True)
     assert len(lm.get_installed()) == 2
 
     lm = LibraryPackageManager(str(storage_dir))
     lm.set_log_level(logging.ERROR)
-    assert lm.install("AsyncMqttClient-esphome")
+    assert lm.install(root_spec)
     assert lm.uninstall("AsyncMqttClient-esphome")
     assert not lm.get_installed()
 

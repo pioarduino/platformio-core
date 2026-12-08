@@ -35,8 +35,9 @@ class FileDownloader:
     RETRY = Retry(
         total=5,
         backoff_factor=1,
-        status_forcelist=[413, 429, 500, 502, 503, 504],
+        status_forcelist=[413, 500, 502, 503, 504],
         raise_on_status=False,
+        respect_retry_after_header=False,
     )
 
     def __init__(self, url, dest_dir=None):

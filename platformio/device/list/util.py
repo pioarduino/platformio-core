@@ -84,16 +84,16 @@ def list_logical_devices():
 def list_mdns_services():
     try:
         import zeroconf  # pylint: disable=import-outside-toplevel
-    except ImportError:
+    except ImportError as import_exc:
         python_exe = proc.get_pythonexe_path()
         try:
             result = proc.exec_command([python_exe, "-m", "pip", "install", "zeroconf"])
-        except OSError as exc:
+        except OSError as install_exc:
             raise exception.PlatformioException(
                 f"Could not install the optional 'zeroconf' dependency for mDNS "
                 f"discovery. Install it manually with `{python_exe} -m pip install "
                 "zeroconf`."
-            ) from exc
+            ) from install_exc
         if result.get("returncode") != 0:
             detail = result.get("err") or result.get("out")
             message = (
@@ -103,7 +103,7 @@ def list_mdns_services():
             )
             if detail:
                 message += "\n" + detail
-            raise exception.PlatformioException(message)
+            raise exception.PlatformioException(message) from import_exc
         try:
             import zeroconf  # pylint: disable=import-outside-toplevel
         except ImportError as exc:

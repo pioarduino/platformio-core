@@ -32,16 +32,28 @@ def test_pkg_not_installed(clirunner, validate_cliresult, isolated_pio_core):
         validate_cliresult(result)
 
 
-def test_pkg_specified(clirunner, validate_cliresult, isolated_pio_core):
-    # with install
+def test_pkg_specified(
+    clirunner, validate_cliresult, isolated_pio_core, tmpdir_factory
+):
+    pkg_dir = tmpdir_factory.mktemp("tool-openocd")
+    pkg_dir.join("package.json").write('{"name": "tool-openocd", "version": "1.0.0"}')
+    pkg_dir.join("openocd.py").write(
+        "import sys\n"
+        "if sys.argv[1:] == ['--version']:\n"
+        "    print('Open On-Chip Debugger 0.12.0')\n"
+        "elif sys.argv[1:] == ['--test-unrecognized']:\n"
+        "    print('openocd: unrecognized option --test-unrecognized', file=sys.stderr)\n"
+        "    raise SystemExit(2)\n"
+    )
+
     result = clirunner.invoke(
         package_exec_cmd,
-        ["-p", "platformio/tool-openocd", "--", "openocd", "--version"],
+        ["-p", "file://%s" % pkg_dir, "--", "openocd.py", "--version"],
         obj=dict(force_click_stream=True),
     )
     validate_cliresult(result)
     output = strip_ansi_codes(result.output)
-    assert "Tool Manager: Installing platformio/tool-openocd" in output
+    assert "Tool Manager: Installing file://" in output
     assert "Open On-Chip Debugger" in output
 
 
@@ -49,7 +61,7 @@ def test_unrecognized_options(clirunner, validate_cliresult, isolated_pio_core):
     # unrecognized option
     result = clirunner.invoke(
         package_exec_cmd,
-        ["--", "openocd", "--test-unrecognized"],
+        ["--", "openocd.py", "--test-unrecognized"],
         obj=dict(force_click_stream=True),
     )
     with pytest.raises(
