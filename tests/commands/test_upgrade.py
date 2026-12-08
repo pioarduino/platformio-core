@@ -250,6 +250,12 @@ def test_stock_platformio_triggers_clean_reinstall(clirunner, monkeypatch, tmp_p
     pioarduino_scripts.mkdir()
     for name in ("pio", "platformio", "piodebuggdb"):
         (pioarduino_scripts / name).write_text("#!/bin/sh\n")
+    old_requests = sitepackages / "requests"
+    old_requests.mkdir()
+    (old_requests / "__init__.py").write_text("VERSION = 'old'\n")
+    old_requests_info = sitepackages / "requests-2.31.0.dist-info"
+    old_requests_info.mkdir()
+    (old_requests_info / "METADATA").write_text("Name: requests\nVersion: 2.31.0\n")
     calls = []
 
     def simulate_install(sitepackages, artifact):
@@ -264,6 +270,12 @@ def test_stock_platformio_triggers_clean_reinstall(clirunner, monkeypatch, tmp_p
         new_dist_info = sitepackages / "pioarduino-6.2.1.dist-info"
         new_dist_info.mkdir()
         (new_dist_info / "METADATA").write_text("Name: pioarduino\n")
+        new_requests = sitepackages / "requests"
+        new_requests.mkdir()
+        (new_requests / "__init__.py").write_text("VERSION = 'new'\n")
+        new_requests_info = sitepackages / "requests-2.32.0.dist-info"
+        new_requests_info.mkdir()
+        (new_requests_info / "METADATA").write_text("Name: requests\nVersion: 2.32.0\n")
 
     common_files = [
         "platformio/__init__.py",
@@ -306,8 +318,11 @@ def test_stock_platformio_triggers_clean_reinstall(clirunner, monkeypatch, tmp_p
     assert "--upgrade-strategy" in install_calls[0]
     assert install_calls[0][install_calls[0].index("--upgrade-strategy") + 1] == "eager"
     assert "--no-deps" not in install_calls[0]
+    assert "--ignore-installed" in install_calls[0]
     assert any(part.endswith(".whl") for part in install_calls[0])
-    assert install_calls[0][install_calls[0].index("--target") + 1] == str(sitepackages)
+    staged_target = Path(install_calls[0][install_calls[0].index("--target") + 1])
+    assert staged_target.name == "staged"
+    assert staged_target.parent != sitepackages
     assert (sitepackages / "platformio" / "__init__.py").read_text() == ("NEW = True\n")
     assert not (sitepackages / "bin").exists()
     for name in ("pio", "platformio", "piodebuggdb"):
@@ -316,6 +331,12 @@ def test_stock_platformio_triggers_clean_reinstall(clirunner, monkeypatch, tmp_p
     assert (sitepackages / "pioarduino-6.2.1.dist-info" / "METADATA").exists()
     assert not (sitepackages / "pioarduino-6.2.0.post1.dist-info" / "METADATA").exists()
     assert not (sitepackages / "platformio-6.2.0.dist-info" / "METADATA").exists()
+    assert (
+        sitepackages / "requests" / "__init__.py"
+    ).read_text() == "VERSION = 'new'\n"
+    assert not old_requests_info.exists()
+    assert len(list(sitepackages.glob("requests-*.dist-info"))) == 1
+    assert (sitepackages / "requests-2.32.0.dist-info" / "METADATA").exists()
 
 
 def test_failed_install_restores_previous_installation(
@@ -442,7 +463,10 @@ def test_script_relocation_failure_cleans_new_scripts(clirunner, monkeypatch, tm
     moved_scripts = []
 
     def fail_after_one_script(src, dst, *args, **kwargs):
-        if Path(src).parent == sitepackages / "bin":
+        if Path(src).parent.parent.name == "staged" and Path(src).parent.name in (
+            "bin",
+            "Scripts",
+        ):
             if moved_scripts:
                 raise OSError("simulated script relocation failure")
             moved_scripts.append(Path(src).name)
@@ -464,6 +488,12 @@ def test_version_failure_restores_fallback_destination_scripts(
 ):
     _patch_common(monkeypatch)
     sitepackages = _setup_fake_env(tmp_path)[0]
+    old_requests = sitepackages / "requests"
+    old_requests.mkdir()
+    (old_requests / "__init__.py").write_text("VERSION = 'old'\n")
+    old_requests_info = sitepackages / "requests-2.31.0.dist-info"
+    old_requests_info.mkdir()
+    (old_requests_info / "METADATA").write_text("Name: requests\nVersion: 2.31.0\n")
     destination_scripts = sitepackages / "bin"
     destination_scripts.mkdir()
     script_names = ("pio", "platformio", "piodebuggdb")
@@ -483,8 +513,16 @@ def test_version_failure_restores_fallback_destination_scripts(
         metadata_dir = target_root / "pioarduino-6.2.1.dist-info"
         metadata_dir.mkdir()
         (metadata_dir / "METADATA").write_text("Name: pioarduino\n")
+        requests_dir = target_root / "requests"
+        requests_dir.mkdir()
+        (requests_dir / "__init__.py").write_text("VERSION = 'new'\n")
+        requests_info = target_root / "requests-2.32.0.dist-info"
+        requests_info.mkdir()
+        (requests_info / "METADATA").write_text("Name: requests\nVersion: 2.32.0\n")
+        staged_scripts = target_root / "bin"
+        staged_scripts.mkdir()
         for name in script_names:
-            (target_root / "bin" / name).write_text("new script\n")
+            (staged_scripts / name).write_text("new script\n")
 
     _migration_mocks(monkeypatch, sitepackages, [], simulate_install, {"files": []})
     mock_run = upgrade_module.subprocess.run
@@ -509,6 +547,11 @@ def test_version_failure_restores_fallback_destination_scripts(
         "ORIGINAL = True\n"
     )
     assert not (sitepackages / "pioarduino-6.2.1.dist-info").exists()
+    assert (
+        sitepackages / "requests" / "__init__.py"
+    ).read_text() == "VERSION = 'old'\n"
+    assert old_requests_info.exists()
+    assert not (sitepackages / "requests-2.32.0.dist-info").exists()
     assert not (tmp_path / "version-check-backup").exists()
 
 
@@ -535,7 +578,7 @@ def test_empty_target_script_directory_is_removed(clirunner, monkeypatch, tmp_pa
     assert not destination_scripts.exists()
 
 
-def test_failed_install_cleanup_covers_each_install_root(
+def test_failed_staged_install_preserves_each_install_root(
     clirunner, monkeypatch, tmp_path
 ):
     _patch_common(monkeypatch)
@@ -559,11 +602,9 @@ def test_failed_install_cleanup_covers_each_install_root(
 
     calls = []
 
-    def failing_install(target_root, _artifact):
-        for root in (target_root, pioarduino_root):
-            (root / "platformio").mkdir(exist_ok=True)
-            (root / "platformio" / "partial.tmp").write_text("x")
-        (pioarduino_root / "pioarduino-9.9.9.dist-info").mkdir()
+    def failing_install(staging_root, _artifact):
+        (staging_root / "platformio").mkdir()
+        (staging_root / "platformio" / "partial.tmp").write_text("x")
         raise subprocess.CalledProcessError(1, ["pip", "install"])
 
     _migration_mocks(
@@ -597,10 +638,13 @@ def test_unrestored_backups_are_retained_when_cleanup_fails(
     calls = []
     retained_dir = tmp_path / "retained-upgrade-backup"
 
-    def failing_install(sitepackages, _artifact):
-        (sitepackages / "platformio").mkdir(exist_ok=True)
-        (sitepackages / "platformio" / "partial.tmp").write_text("x")
-        raise subprocess.CalledProcessError(1, ["pip", "install"])
+    def simulate_install(staging_root, _artifact):
+        package_dir = staging_root / "platformio"
+        package_dir.mkdir()
+        (package_dir / "__init__.py").write_text("NEW = True\n")
+        metadata_dir = staging_root / "pioarduino-6.2.1.dist-info"
+        metadata_dir.mkdir()
+        (metadata_dir / "METADATA").write_text("Name: pioarduino\n")
 
     def make_temp_dir(prefix):
         assert prefix == "pioarduino-core-upgrade-"
@@ -616,7 +660,15 @@ def test_unrestored_backups_are_retained_when_cleanup_fails(
 
     monkeypatch.setattr(upgrade_module.tempfile, "mkdtemp", make_temp_dir)
     monkeypatch.setattr(upgrade_module.shutil, "rmtree", fail_package_cleanup)
-    _migration_mocks(monkeypatch, sitepackages, calls, failing_install)
+    _migration_mocks(monkeypatch, sitepackages, calls, simulate_install)
+    mock_run = upgrade_module.subprocess.run
+
+    def fail_version_validation(args, **kwargs):
+        if "--version" in args:
+            raise subprocess.CalledProcessError(1, args)
+        return mock_run(args, **kwargs)  # pylint: disable=subprocess-run-check
+
+    monkeypatch.setattr(upgrade_module.subprocess, "run", fail_version_validation)
 
     result = clirunner.invoke(upgrade_module.cli)
 
@@ -624,8 +676,9 @@ def test_unrestored_backups_are_retained_when_cleanup_fails(
     assert "backups were retained" in result.output
     assert retained_dir.exists()
     retained_package_files = list(retained_dir.rglob("__init__.py"))
-    assert len(retained_package_files) == 1
-    assert retained_package_files[0].read_text() == "ORIGINAL = True\n"
+    assert any(
+        path.read_text() == "ORIGINAL = True\n" for path in retained_package_files
+    )
 
 
 def test_partial_backup_move_failure_retains_copied_backup(

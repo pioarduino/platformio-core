@@ -96,8 +96,6 @@ def test_check_tool_defines_passed(clirunner, check_dir):
     assert "__GNUC__" in output
 
 
-
-
 def test_check_language_standard_definition_passed(clirunner, tmpdir):
     config = DEFAULT_CONFIG + "\nbuild_flags = -std=c++17"
     tmpdir.join("platformio.ini").write(config)
@@ -109,12 +107,9 @@ def test_check_language_standard_definition_passed(clirunner, tmpdir):
 
 
 def test_check_language_standard_option_is_converted(clirunner, tmpdir):
-    config = (
-        DEFAULT_CONFIG
-        + """
+    config = DEFAULT_CONFIG + """
 build_flags = -std=gnu++1y
     """
-    )
     tmpdir.join("platformio.ini").write(config)
     tmpdir.mkdir("src").join("main.cpp").write(TEST_CODE)
     result = clirunner.invoke(cmd_check, ["--project-dir", str(tmpdir), "-v"])
@@ -123,13 +118,10 @@ build_flags = -std=gnu++1y
 
 
 def test_check_language_standard_is_prioritized_over_build_flags(clirunner, tmpdir):
-    config = (
-        DEFAULT_CONFIG
-        + """
+    config = DEFAULT_CONFIG + """
 check_flags = --std=c++03
 build_flags = -std=c++17
     """
-    )
     tmpdir.join("platformio.ini").write(config)
     tmpdir.mkdir("src").join("main.cpp").write(TEST_CODE)
     result = clirunner.invoke(cmd_check, ["--project-dir", str(tmpdir), "-v"])
@@ -147,8 +139,6 @@ def test_check_language_standard_for_c_language(clirunner, tmpdir):
     assert "--std=c11" in result.output
     assert "__STDC_VERSION__=201112L" in result.output
     assert "__cplusplus" not in result.output
-
-
 
 
 def test_check_no_source_files(clirunner, tmpdir):

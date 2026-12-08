@@ -85,12 +85,32 @@ def list_mdns_services():
     try:
         import zeroconf  # pylint: disable=import-outside-toplevel
     except ImportError:
-        result = proc.exec_command(
-            [proc.get_pythonexe_path(), "-m", "pip", "install", "zeroconf"]
-        )
+        python_exe = proc.get_pythonexe_path()
+        try:
+            result = proc.exec_command([python_exe, "-m", "pip", "install", "zeroconf"])
+        except OSError as exc:
+            raise exception.PlatformioException(
+                f"Could not install the optional 'zeroconf' dependency for mDNS "
+                f"discovery. Install it manually with `{python_exe} -m pip install "
+                "zeroconf`."
+            ) from exc
         if result.get("returncode") != 0:
-            print(result.get("err"))
-        import zeroconf  # pylint: disable=import-outside-toplevel
+            detail = result.get("err") or result.get("out")
+            message = (
+                f"Could not install the optional 'zeroconf' dependency for mDNS "
+                f"discovery. Install it manually with `{python_exe} -m pip install "
+                "zeroconf`."
+            )
+            if detail:
+                message += "\n" + detail
+            raise exception.PlatformioException(message)
+        try:
+            import zeroconf  # pylint: disable=import-outside-toplevel
+        except ImportError as exc:
+            raise exception.PlatformioException(
+                "The 'zeroconf' installation completed, but it is still unavailable "
+                "to this Python environment."
+            ) from exc
 
     class mDNSListener:
         def __init__(self):

@@ -159,7 +159,8 @@ class SerialPortFinder:
         # macOS-specific: filter out unwanted ports
         if sys.platform == "darwin":
             port_list = [
-                item for item in port_list
+                item
+                for item in port_list
                 if not item["port"].endswith(
                     ("Bluetooth-Incoming-Port", "wlan-debug", "debug-console")
                 )

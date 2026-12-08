@@ -329,28 +329,20 @@ def _restore_backups(moved):
     return unrestored
 
 
-def _move_target_scripts(target_root, script_dir):
-    # `pip --target` puts generated console scripts in target/bin (or
-    # target/Scripts on Windows). Move them into the installation's normal
-    # script directory so the `pio` command remains available.
-    os.makedirs(script_dir, exist_ok=True)
-    for dirname in ("bin", "Scripts"):
-        source_dir = os.path.join(target_root, dirname)
-        if not os.path.isdir(source_dir):
-            continue
-        if os.path.normcase(os.path.realpath(source_dir)) == os.path.normcase(
-            os.path.realpath(script_dir)
-        ):
-            if not os.listdir(source_dir):
-                os.rmdir(source_dir)
-            continue
-        for name in os.listdir(source_dir):
-            if name in CONSOLE_SCRIPT_FILENAMES:
-                shutil.move(os.path.join(source_dir, name), script_dir)
-        try:
-            os.rmdir(source_dir)
-        except OSError:
-            pass
+def _distribution_name_from_info(path):
+    metadata_path = os.path.join(path, "METADATA")
+    try:
+        with open(metadata_path, encoding="utf8") as metadata:
+            for line in metadata:
+                if line.lower().startswith("name:"):
+                    return re.sub(r"[-_.]+", "-", line.split(":", 1)[1].strip()).lower()
+    except (OSError, UnicodeError):
+        pass
+
+    # Older or incomplete metadata may lack METADATA; infer the normalized
+    # project name from the standard dist-info directory name as a fallback.
+    match = re.match(r"(.+)-\d.*\.dist-info$", os.path.basename(path))
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower() if match else None
 
 
 def _download_upgrade_artifact(pkg_spec, python_exe, verbose, tmpdir):
@@ -374,21 +366,83 @@ def _download_upgrade_artifact(pkg_spec, python_exe, verbose, tmpdir):
 
 
 def _backup_install_paths(paths, backup_dir, moved):
-    for index, path in enumerate(paths):
-        backup_path = os.path.join(backup_dir, str(index))
+    for path in paths:
+        if not os.path.lexists(path):
+            continue
+        backup_path = os.path.join(backup_dir, str(len(moved)))
         moved.append((path, backup_path))
         shutil.move(path, backup_path)
 
 
-def _install_downloaded_core(artifact, python_exe, verbose, target_root):
+def _install_downloaded_core(artifact, python_exe, verbose, staging_root):
     subprocess.run(
-        get_pip_install_args(python_exe, artifact, target_root),
+        get_pip_install_args(python_exe, artifact, staging_root),
         check=True,
         stdout=subprocess.PIPE if not verbose else None,
     )
 
 
-def _rollback_upgrade(moved, state, install_started, tmpdir, retain_tmpdir):
+def _commit_staged_install(
+    staging_root, target_root, script_dir, backup_dir, moved, installed_paths
+):
+    staged_entries = [
+        name for name in os.listdir(staging_root) if name not in ("bin", "Scripts")
+    ]
+    destinations = {os.path.join(target_root, name) for name in staged_entries}
+
+    # pip --target may leave the prior version's differently named dist-info
+    # directory behind. Back it up along with the new files so each updated
+    # distribution has exactly one metadata directory after commit.
+    staged_distributions = {
+        _distribution_name_from_info(os.path.join(staging_root, name))
+        for name in staged_entries
+        if name.endswith(".dist-info")
+    }
+    staged_distributions.discard(None)
+    for existing_info in glob.glob(os.path.join(target_root, "*.dist-info")):
+        if _distribution_name_from_info(existing_info) in staged_distributions:
+            destinations.add(existing_info)
+
+    staged_scripts = []
+    for dirname in ("bin", "Scripts"):
+        source_dir = os.path.join(staging_root, dirname)
+        if not os.path.isdir(source_dir):
+            continue
+        for name in os.listdir(source_dir):
+            source = os.path.join(source_dir, name)
+            destination = os.path.join(script_dir, name)
+            staged_scripts.append((source, destination))
+            destinations.add(destination)
+
+    _backup_install_paths(sorted(destinations), backup_dir, moved)
+
+    for name in staged_entries:
+        source = os.path.join(staging_root, name)
+        destination = os.path.join(target_root, name)
+        installed_paths.append(destination)
+        shutil.move(source, destination)
+
+    if staged_scripts:
+        os.makedirs(script_dir, exist_ok=True)
+        for source, destination in staged_scripts:
+            installed_paths.append(destination)
+            shutil.move(source, destination)
+
+
+def _rollback_upgrade(
+    moved, installed_paths, state, install_started, tmpdir, retain_tmpdir
+):
+    for path in reversed(installed_paths):
+        if not os.path.lexists(path):
+            continue
+        try:
+            _remove_install_path(path)
+        except OSError as exc:
+            click.secho(
+                "Warning: could not remove partially upgraded file %s: %s"
+                % (path, exc),
+                fg="yellow",
+            )
     if install_started:
         _remove_install_leftovers(state[1], state[3], state[4])
     unrestored = _restore_backups(moved)
@@ -402,22 +456,35 @@ def _rollback_upgrade(moved, state, install_started, tmpdir, retain_tmpdir):
 
 
 def _replace_core_with_backup(artifact, python_exe, verbose, transaction):
-    # Move the shared distribution files out of the way so pip cannot leave
-    # stale stock files or skip the reinstall as "already satisfied".
+    # Stage dependencies independently, then replace the shared distribution
+    # files so the stock distribution cannot leave stale package contents.
     state = _pio_install_state()
     install_paths = [path for path in state[0] if os.path.lexists(path)]
     moved = []
+    installed_paths = []
     install_started = False
     backup_dir = transaction["backup_dir"]
     try:
+        staging_root = os.path.join(transaction["tmpdir"], "staged")
+        os.mkdir(staging_root)
+        _install_downloaded_core(artifact, python_exe, verbose, staging_root)
+        # Do not touch the live installation until pip has resolved and staged
+        # the Core wheel and its complete dependency set successfully.
         _backup_install_paths(install_paths, backup_dir, moved)
         install_started = True
-        _install_downloaded_core(artifact, python_exe, verbose, state[4])
-        _move_target_scripts(state[4], state[5])
+        _commit_staged_install(
+            staging_root,
+            state[4],
+            state[5],
+            backup_dir,
+            moved,
+            installed_paths,
+        )
         return transaction["validate_install"]()
     except BaseException:  # pylint: disable=broad-exception-caught
         _rollback_upgrade(
             moved,
+            installed_paths,
             state,
             install_started,
             transaction["tmpdir"],
@@ -481,7 +548,11 @@ def get_pip_install_args(python_exe, pkg_spec, target_dir=None):
         "eager",
     ]
     if target_dir:
-        args.extend(["--no-warn-script-location", "--target", target_dir])
+        # Stage a complete resolved dependency set independently of packages
+        # currently installed in the live environment.
+        args.extend(
+            ["--ignore-installed", "--no-warn-script-location", "--target", target_dir]
+        )
     args.append(pkg_spec)
     if is_proxy_set(socks=True):
         args.append("requests[socks]")

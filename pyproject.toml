@@ -32,7 +32,7 @@ dependencies = [
     "marshmallow == 3.*",
     "pyelftools >=0.27, <1",
     "pyserial == 3.5.*",  # keep in sync "device/monitor/terminal.py"
-    "requests == 2.*",
+    "requests[socks] == 2.*",
     "semantic_version == 2.10.*",
     "tabulate == 0.*",
     "certifi",
@@ -91,6 +91,7 @@ dev = [
     "codespell",
     "isort",
     "jsondiff",
+    "pip",
     "pylint",
     "pytest",
     "pytest-xdist",

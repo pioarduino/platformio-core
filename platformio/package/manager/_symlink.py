@@ -35,9 +35,7 @@ class PackageManagerSymlinkMixin:
         pkg_dir = uri[10:].replace("\\", os.sep)
         if not os.path.isabs(pkg_dir):
             try:
-                base_dir = ProjectConfig.get_instance().get(
-                    "platformio", "project_dir"
-                )
+                base_dir = ProjectConfig.get_instance().get("platformio", "project_dir")
             except (OSError, ProjectError):
                 base_dir = os.getcwd()
             pkg_dir = os.path.join(base_dir, pkg_dir)
@@ -115,9 +113,10 @@ class PackageManagerSymlinkMixin:
             if existing_path == link_path or not self.is_symlink(existing_path):
                 continue
             existing_pkg = self.get_symlinked_package(existing_path)
-            if existing_pkg and os.path.normcase(
-                os.path.realpath(existing_pkg.path)
-            ) == target_path:
+            if (
+                existing_pkg
+                and os.path.normcase(os.path.realpath(existing_pkg.path)) == target_path
+            ):
                 os.remove(existing_path)
         with open(link_path, mode="w", encoding="utf-8") as fp:
             json.dump(

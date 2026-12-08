@@ -46,7 +46,7 @@ The process is straight-forward.
 - Clone repository: `git clone --recursive https://github.com/YourGithubUsername/platformio-core.git`
 - Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - Go to the root of the project, where `pyproject.toml` is located, and run `uv sync`.
-  This creates a development environment in `.venv` with pioarduino Core installed in editable mode and the development tools.
+  This creates a development environment in `.venv` with pioarduino Core installed in editable mode, the development tools, and `pip` for optional runtime tools such as mDNS discovery.
   To use another Python version, run, for example, `uv sync --python 3.11`.
 - Run commands in this environment with `uv run`, for example `uv run pio --version`, or activate it:
   - Windows: `.venv\Scripts\activate`
