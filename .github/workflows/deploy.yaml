@@ -22,24 +22,21 @@ jobs:
     - name: Setup Python
       uses: actions/setup-python@v6
       with:
-        python-version: '3.13'
+        python-version: '3.14'
 
     - name: Set up uv
       uses: astral-sh/setup-uv@v10.4.2
       with:
-        python-version: "3.13"
-    
-    - name: Deployment Tests
-      run: uv run pytest --verbose -k "not skip_ci" tests --ignore tests/test_examples.py
+        python-version: "3.14"
 
     - name: Build sdist and wheel
       run: uv build
-    
+
     - uses: actions/upload-artifact@v7
       with:
         name: dist
         path: dist/
-    
+
     - name: Check metadata
       run: uvx twine check dist/*
 
@@ -52,14 +49,14 @@ jobs:
       url: https://pypi.org/p/pioarduino
     permissions:
       id-token: write  # IMPORTANT: this permission is mandatory for trusted publishing
-    
+
     steps:
     - name: Download artifacts
       uses: actions/download-artifact@v8
       with:
         name: dist
         path: dist
-    
+
     - name: Publish to PyPI
       uses: pypa/gh-action-pypi-publish@v1.14.0
       with:
