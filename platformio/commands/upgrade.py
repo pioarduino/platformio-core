@@ -303,9 +303,8 @@ def _remove_install_leftovers(install_roots, script_dirs, target_root):
         try:
             _remove_install_path(path)
         except OSError as exc:
-            click.secho(
-                "Warning: could not remove leftover file %s: %s" % (path, exc),
-                fg="yellow",
+            _warn_rollback(
+                "Warning: could not remove leftover file %s: %s" % (path, exc)
             )
 
 
@@ -327,6 +326,14 @@ def _restore_backups(moved):
         except Exception:  # pylint: disable=broad-exception-caught
             unrestored.append((path, backup_path))
     return unrestored
+
+
+def _warn_rollback(message):
+    try:
+        click.secho(message, fg="yellow")
+    except Exception:  # pylint: disable=broad-exception-caught
+        # A closed or broken output stream must not interrupt file recovery.
+        pass
 
 
 def _distribution_name_from_info(path):
@@ -430,27 +437,26 @@ def _commit_staged_install(staging_root, target_root, script_dir, transaction):
 
 
 def _rollback_upgrade(state, install_started, transaction):
+    transaction["retain_tmpdir"][0] = True
     for path in reversed(transaction["installed_paths"]):
         if not os.path.lexists(path):
             continue
         try:
             _remove_install_path(path)
         except OSError as exc:
-            click.secho(
-                "Warning: could not remove partially upgraded file %s: %s"
-                % (path, exc),
-                fg="yellow",
+            _warn_rollback(
+                "Warning: could not remove partially upgraded file %s: %s" % (path, exc)
             )
     if install_started:
         _remove_install_leftovers(state[1], state[3], state[4])
     unrestored = _restore_backups(transaction["moved"])
     if unrestored:
-        transaction["retain_tmpdir"][0] = True
-        click.secho(
+        _warn_rollback(
             "Some previous installation files could not be restored. "
-            "Their backups were retained in %s" % transaction["tmpdir"],
-            fg="yellow",
+            "Their backups were retained in %s" % transaction["tmpdir"]
         )
+    else:
+        transaction["retain_tmpdir"][0] = False
 
 
 def _replace_core_with_backup(artifact, python_exe, verbose, transaction):

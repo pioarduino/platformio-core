@@ -723,3 +723,43 @@ def test_partial_backup_move_failure_retains_copied_backup(
     retained_package_files = list(retained_dir.rglob("__init__.py"))
     assert len(retained_package_files) == 1
     assert retained_package_files[0].read_text() == "ORIGINAL = True\n"
+
+
+def test_rollback_restores_backups_when_warning_write_fails(
+    monkeypatch, tmp_path
+):  # pylint: disable=protected-access
+    original_path = tmp_path / "original"
+    backup_path = tmp_path / "backup"
+    partially_installed_path = tmp_path / "partial"
+    backup_path.write_text("original contents")
+    partially_installed_path.write_text("partial contents")
+    transaction = {
+        "installed_paths": [str(partially_installed_path)],
+        "moved": [(str(original_path), str(backup_path))],
+        "retain_tmpdir": [False],
+        "tmpdir": str(tmp_path),
+    }
+
+    def fail_remove(_path):
+        raise OSError("simulated cleanup failure")
+
+    def fail_warning_write(*_args, **_kwargs):
+        raise BrokenPipeError("simulated closed output stream")
+
+    restore_backups = upgrade_module._restore_backups
+
+    def check_retention_before_restore(moved):
+        assert transaction["retain_tmpdir"][0]
+        return restore_backups(moved)
+
+    monkeypatch.setattr(upgrade_module, "_remove_install_path", fail_remove)
+    monkeypatch.setattr(upgrade_module.click, "secho", fail_warning_write)
+    monkeypatch.setattr(
+        upgrade_module, "_restore_backups", check_retention_before_restore
+    )
+
+    upgrade_module._rollback_upgrade(None, False, transaction)
+
+    assert original_path.read_text() == "original contents"
+    assert not backup_path.exists()
+    assert transaction["retain_tmpdir"][0] is False
