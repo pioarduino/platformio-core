@@ -27,6 +27,9 @@ def _pip_calls(calls, *cmd):
 
 
 def _patch_common(monkeypatch):
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+        monkeypatch.delenv(var.lower(), raising=False)
     monkeypatch.setattr(upgrade_module, "VERSION", (6, 2, 0, "post1"))
     monkeypatch.setattr(upgrade_module, "__version__", "6.2.0.post1")
     monkeypatch.setattr(upgrade_module, "update_core_packages", lambda: None)
@@ -49,8 +52,81 @@ def test_post_release_uses_stable_package(clirunner, monkeypatch):
 
     assert result.exit_code == 0, result.output
     install_calls = _pip_calls(calls, "install")
-    assert install_calls, calls
+    assert len(install_calls) == 1, calls
+    assert install_calls[0][4:7] == ["--upgrade", "--upgrade-strategy", "eager"]
     assert install_calls[0][-1] == "pioarduino"
+
+
+def test_upgrade_to_development_package(clirunner, monkeypatch):
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(upgrade_module, "is_stock_platformio_installed", lambda: False)
+    calls = []
+
+    def mock_run(args, **_kwargs):
+        calls.append(args)
+        return SimpleNamespace(stdout=b"PlatformIO version 6.2.0.post1")
+
+    monkeypatch.setattr(upgrade_module.subprocess, "run", mock_run)
+    result = clirunner.invoke(upgrade_module.cli, ["--dev"])
+
+    assert result.exit_code == 0, result.output
+    install_calls = _pip_calls(calls, "install")
+    assert len(install_calls) == 1
+    assert install_calls[0][-1] == upgrade_module.DEVELOP_ZIP_URL
+
+
+def test_upgrade_adds_socks_support(clirunner, monkeypatch):
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(upgrade_module, "is_stock_platformio_installed", lambda: False)
+    monkeypatch.setenv("HTTPS_PROXY", "socks5://127.0.0.1:1080")
+    calls = []
+
+    def mock_run(args, **_kwargs):
+        calls.append(args)
+        return SimpleNamespace(stdout=b"PlatformIO version 6.2.0.post1")
+
+    monkeypatch.setattr(upgrade_module.subprocess, "run", mock_run)
+    result = clirunner.invoke(upgrade_module.cli)
+
+    assert result.exit_code == 0, result.output
+    install_calls = _pip_calls(calls, "install")
+    assert len(install_calls) == 1
+    assert install_calls[0][-2:] == ["pioarduino", "requests[socks]"]
+
+
+def test_upgrade_does_not_add_socks_support_for_http_proxy(clirunner, monkeypatch):
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(upgrade_module, "is_stock_platformio_installed", lambda: False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    calls = []
+
+    def mock_run(args, **_kwargs):
+        calls.append(args)
+        return SimpleNamespace(stdout=b"PlatformIO version 6.2.0.post1")
+
+    monkeypatch.setattr(upgrade_module.subprocess, "run", mock_run)
+    result = clirunner.invoke(upgrade_module.cli)
+
+    assert result.exit_code == 0, result.output
+    install_calls = _pip_calls(calls, "install")
+    assert len(install_calls) == 1
+    assert install_calls[0][-1] == "pioarduino"
+
+
+def test_upgrade_up_to_date_skips_pip(clirunner, monkeypatch):
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(upgrade_module, "is_stock_platformio_installed", lambda: False)
+    monkeypatch.setattr(upgrade_module, "get_latest_version", lambda: "6.2.0.post1")
+    calls = []
+    monkeypatch.setattr(
+        upgrade_module.subprocess, "run", lambda args, **_kwargs: calls.append(args)
+    )
+
+    result = clirunner.invoke(upgrade_module.cli)
+
+    assert result.exit_code == 0, result.output
+    assert "You're up-to-date!" in result.output
+    assert not calls
 
 
 class _FakeDist:
@@ -160,7 +236,8 @@ def _migration_mocks(
             return SimpleNamespace(stdout=b"")
         if "install" in args:
             target = Path(args[args.index("--target") + 1])
-            on_install(target, args[-1])
+            artifact = next(part for part in args if str(part).endswith(".whl"))
+            on_install(target, artifact)
         return SimpleNamespace(stdout=b"PlatformIO version 6.2.1")
 
     monkeypatch.setattr(upgrade_module.subprocess, "run", mock_run)
@@ -226,7 +303,10 @@ def test_stock_platformio_triggers_clean_reinstall(clirunner, monkeypatch, tmp_p
     assert not _pip_calls(calls, "uninstall")
     install_calls = _pip_calls(calls, "install")
     assert install_calls
-    assert install_calls[0][-1].endswith(".whl")
+    assert "--upgrade-strategy" in install_calls[0]
+    assert install_calls[0][install_calls[0].index("--upgrade-strategy") + 1] == "eager"
+    assert "--no-deps" not in install_calls[0]
+    assert any(part.endswith(".whl") for part in install_calls[0])
     assert install_calls[0][install_calls[0].index("--target") + 1] == str(sitepackages)
     assert (sitepackages / "platformio" / "__init__.py").read_text() == ("NEW = True\n")
     assert not (sitepackages / "bin").exists()

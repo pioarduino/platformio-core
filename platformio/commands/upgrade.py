@@ -27,7 +27,7 @@ from importlib.metadata import version as get_dist_version
 import click
 
 from platformio import VERSION, __version__, app, exception
-from platformio.dependencies import get_pip_dependencies
+from platformio.compat import is_proxy_set
 from platformio.http import fetch_remote_content
 from platformio.package.manager.core import update_core_packages
 from platformio.proc import get_pythonexe_path
@@ -55,12 +55,8 @@ CONSOLE_SCRIPT_FILENAMES = tuple(
 
 @click.command("upgrade", short_help="Upgrade PlatformIO Core to the latest version")
 @click.option("--dev", is_flag=True, help="Use development branch")
-@click.option("--only-dependencies", is_flag=True)
 @click.option("--verbose", "-v", is_flag=True)
-def cli(dev, only_dependencies, verbose):
-    if only_dependencies:
-        return upgrade_pip_dependencies(verbose)
-
+def cli(dev, verbose):
     update_core_packages()
 
     stock_platformio_installed = is_stock_platformio_installed()
@@ -91,9 +87,8 @@ def cli(dev, only_dependencies, verbose):
                 lambda: _validate_upgrade(python_exe),
             )
         else:
-            # PIO Core
             subprocess.run(
-                [python_exe, "-m", "pip", "install", "--upgrade", pkg_spec],
+                get_pip_install_args(python_exe, pkg_spec),
                 check=True,
                 stdout=subprocess.PIPE if not verbose else None,
             )
@@ -118,7 +113,19 @@ def cli(dev, only_dependencies, verbose):
             "Please upgrade it manually using the following command:\n",
             fg="red",
         )
-        click.secho(f'"{python_exe}" -m pip install -U {pkg_spec}\n', fg="cyan")
+        manual_args = [
+            f'"{python_exe}"',
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "--upgrade-strategy",
+            "eager",
+            pkg_spec,
+        ]
+        if is_proxy_set(socks=True):
+            manual_args.append("requests[socks]")
+        click.secho(" ".join(manual_args) + "\n", fg="cyan")
         raise exception.ReturnErrorCode(1) from exc
 
     return True
@@ -375,18 +382,7 @@ def _backup_install_paths(paths, backup_dir, moved):
 
 def _install_downloaded_core(artifact, python_exe, verbose, target_root):
     subprocess.run(
-        [
-            python_exe,
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            "--no-deps",
-            "--no-warn-script-location",
-            "--target",
-            target_root,
-            artifact,
-        ],
+        get_pip_install_args(python_exe, artifact, target_root),
         check=True,
         stdout=subprocess.PIPE if not verbose else None,
     )
@@ -464,13 +460,6 @@ def install_pioarduino_core(pkg_spec, python_exe, verbose, validate_install):
 
 
 def _validate_upgrade(python_exe):
-    # Keep the transaction backup until dependencies have been upgraded and
-    # the installed core can report its version successfully.
-    subprocess.run(
-        [python_exe, "-m", "platformio", "upgrade", "--only-dependencies"],
-        check=True,
-        stdout=subprocess.PIPE,
-    )
     output = subprocess.run(
         [python_exe, "-m", "platformio", "--version"],
         check=True,
@@ -480,19 +469,23 @@ def _validate_upgrade(python_exe):
     return output
 
 
-def upgrade_pip_dependencies(verbose):
-    subprocess.run(
-        [
-            get_pythonexe_path(),
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            *get_pip_dependencies(),
-        ],
-        check=True,
-        stdout=subprocess.PIPE if not verbose else None,
-    )
+def get_pip_install_args(python_exe, pkg_spec, target_dir=None):
+    # "eager" also upgrades the dependencies to the latest allowed versions.
+    args = [
+        python_exe,
+        "-m",
+        "pip",
+        "install",
+        "--upgrade",
+        "--upgrade-strategy",
+        "eager",
+    ]
+    if target_dir:
+        args.extend(["--no-warn-script-location", "--target", target_dir])
+    args.append(pkg_spec)
+    if is_proxy_set(socks=True):
+        args.append("requests[socks]")
+    return args
 
 
 def get_latest_version():
