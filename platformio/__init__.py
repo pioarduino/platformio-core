@@ -16,9 +16,7 @@ VERSION = (6, 2, 0, "post1")
 __version__ = ".".join([str(s) for s in VERSION])
 
 __title__ = "pioarduino"
-__description__ = (
-    "pioarduino core is needed to run pioarduino Platform espressif32. "
-)
+__description__ = "pioarduino core is needed to run pioarduino Platform espressif32. "
 __url__ = "https://github.com/pioarduino"
 
 __author__ = "PlatformIO Labs and pioarduino"

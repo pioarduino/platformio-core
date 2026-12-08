@@ -26,7 +26,7 @@ from platformio.project.config import ProjectConfig
 
 def get_project_dir():
     """Get the current project directory.
-    
+
     Returns:
         str: Current working directory path
     """
@@ -35,10 +35,10 @@ def get_project_dir():
 
 def is_platformio_project(project_dir=None):
     """Check if the given directory is a PlatformIO project.
-    
+
     Args:
         project_dir (str, optional): Directory path to check. Defaults to current directory.
-        
+
     Returns:
         bool: True if directory contains platformio.ini file
     """
@@ -49,10 +49,10 @@ def is_platformio_project(project_dir=None):
 
 def find_project_dir_above(path):
     """Find PlatformIO project directory by traversing up the directory tree.
-    
+
     Args:
         path (str): Starting path to search from
-        
+
     Returns:
         str or None: Path to project directory if found, None otherwise
     """
@@ -67,9 +67,9 @@ def find_project_dir_above(path):
 
 def get_project_watch_lib_dirs():
     """Get library directories that should be watched for changes.
-    
+
     Used by platformio-node-helpers.project.observer.fetchLibDirs
-    
+
     Returns:
         list: List of library directory paths
     """
@@ -93,9 +93,9 @@ get_project_all_lib_dirs = get_project_watch_lib_dirs
 
 def get_project_cache_dir():
     """Get project cache directory.
-    
+
     Deprecated, use ProjectConfig.get("platformio", "cache_dir") instead
-    
+
     Returns:
         str: Cache directory path
     """
@@ -104,7 +104,7 @@ def get_project_cache_dir():
 
 def get_default_projects_dir():
     """Get the default directory for PlatformIO projects.
-    
+
     Returns:
         str: Default projects directory path (usually ~/Documents/PlatformIO/Projects)
     """
@@ -134,7 +134,7 @@ def compute_project_checksum(config):
 
     Args:
         config (ProjectConfig): Project configuration instance
-        
+
     Returns:
         str: Hexadecimal checksum string
     """
@@ -187,13 +187,13 @@ def compute_project_checksum(config):
 
 def load_build_metadata(project_dir, env_or_envs, cache=False, build_type=None):
     """Load build metadata for specified environments.
-    
+
     Args:
         project_dir (str): Project directory path
         env_or_envs (str or list): Environment name(s) to load metadata for
         cache (bool, optional): Use cached metadata if available. Defaults to False.
         build_type (str, optional): Build type (release/debug). Defaults to None.
-        
+
     Returns:
         dict or None: Build metadata dictionary or None if not available
     """
@@ -229,15 +229,15 @@ load_project_ide_data = load_build_metadata
 
 def _load_build_metadata(project_dir, env_names, build_type=None):
     """Internal function to load build metadata by running idedata target.
-    
+
     Args:
         project_dir (str): Project directory path
         env_names (list): List of environment names
         build_type (str, optional): Build type. Defaults to None.
-        
+
     Returns:
         dict: Build metadata dictionary
-        
+
     Raises:
         exception.UserSideException: If build metadata generation fails
     """
@@ -263,10 +263,10 @@ def _load_build_metadata(project_dir, env_names, build_type=None):
 
 def _get_cached_build_metadata(env_names):
     """Get cached build metadata from idedata.json files.
-    
+
     Args:
         env_names (list): List of environment names
-        
+
     Returns:
         dict: Dictionary mapping environment names to their build metadata
     """

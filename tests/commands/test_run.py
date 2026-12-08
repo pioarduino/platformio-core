@@ -18,8 +18,7 @@ from platformio.run.cli import cli as cmd_run
 
 
 def test_build_unflags(clirunner, validate_cliresult, tmpdir):
-    tmpdir.join("platformio.ini").write(
-        """
+    tmpdir.join("platformio.ini").write("""
 [env:native]
 platform = native
 build_unflags =
@@ -33,25 +32,20 @@ build_unflags =
 build_flags =
     -DTMP_MACRO_3=10
 extra_scripts = pre:extra.py
-"""
-    )
+""")
 
-    tmpdir.join("extra.py").write(
-        """
+    tmpdir.join("extra.py").write("""
 Import("env")
-env.Append(CPPPATH="%s")
+env.Append(CPPPATH=%r)
 env.Append(CPPDEFINES="TMP_MACRO_1")
 env.Append(CPPDEFINES=["TMP_MACRO_2"])
 env.Append(CPPDEFINES=[("TMP_MACRO_3", 13)])
 env.Append(CPPDEFINES=[("TMP_MACRO_4", 4)])
 env.Append(CCFLAGS=["-Os"])
 env.Append(LIBS=["unknownLib"])
-    """
-        % str(tmpdir)
-    )
+    """ % str(tmpdir))
 
-    tmpdir.mkdir("src").join("main.c").write(
-        """
+    tmpdir.mkdir("src").join("main.c").write("""
 #ifndef TMP_MACRO_1
 #error "TMP_MACRO_1 should be defined"
 #endif
@@ -70,8 +64,7 @@ env.Append(LIBS=["unknownLib"])
 
 int main() {
 }
-"""
-    )
+""")
 
     result = clirunner.invoke(cmd_run, ["--project-dir", str(tmpdir), "--verbose"])
     validate_cliresult(result)
@@ -113,20 +106,16 @@ int main() {
 
 
 def test_debug_default_build_flags(clirunner, validate_cliresult, tmpdir):
-    tmpdir.join("platformio.ini").write(
-        """
+    tmpdir.join("platformio.ini").write("""
 [env:native]
 platform = native
 build_type = debug
-"""
-    )
+""")
 
-    tmpdir.mkdir("src").join("main.c").write(
-        """
+    tmpdir.mkdir("src").join("main.c").write("""
 int main() {
 }
-"""
-    )
+""")
 
     result = clirunner.invoke(cmd_run, ["--project-dir", str(tmpdir), "--verbose"])
     validate_cliresult(result)
@@ -145,22 +134,17 @@ int main() {
 def test_debug_custom_build_flags(clirunner, validate_cliresult, tmpdir):
     custom_debug_build_flags = ("-O3", "-g3", "-ggdb3")
 
-    tmpdir.join("platformio.ini").write(
-        """
+    tmpdir.join("platformio.ini").write("""
 [env:native]
 platform = native
 build_type = debug
 debug_build_flags = %s
-    """
-        % " ".join(custom_debug_build_flags)
-    )
+    """ % " ".join(custom_debug_build_flags))
 
-    tmpdir.mkdir("src").join("main.c").write(
-        """
+    tmpdir.mkdir("src").join("main.c").write("""
 int main() {
 }
-"""
-    )
+""")
 
     result = clirunner.invoke(cmd_run, ["--project-dir", str(tmpdir), "--verbose"])
     validate_cliresult(result)
@@ -179,25 +163,20 @@ int main() {
 def test_symlinked_libs(clirunner, validate_cliresult, tmp_path: Path):
     external_pkg_dir = tmp_path / "External"
     external_pkg_dir.mkdir()
-    (external_pkg_dir / "External.h").write_text(
-        """
+    (external_pkg_dir / "External.h").write_text("""
 #define EXTERNAL 1
-"""
-    )
-    (external_pkg_dir / "library.json").write_text(
-        """
+""")
+    (external_pkg_dir / "library.json").write_text("""
 {
     "name": "External",
     "version": "1.0.0"
 }
-"""
-    )
+""")
 
     project_dir = tmp_path / "project"
     src_dir = project_dir / "src"
     src_dir.mkdir(parents=True)
-    (src_dir / "main.c").write_text(
-        """
+    (src_dir / "main.c").write_text("""
 #include <External.h>
 #
 #if !defined(EXTERNAL)
@@ -206,15 +185,12 @@ def test_symlinked_libs(clirunner, validate_cliresult, tmp_path: Path):
 
 int main() {
 }
-"""
-    )
-    (project_dir / "platformio.ini").write_text(
-        """
+""")
+    (project_dir / "platformio.ini").write_text("""
 [env:native]
 platform = native
 lib_deps = symlink://../External
-    """
-    )
+    """)
     result = clirunner.invoke(cmd_run, ["--project-dir", str(project_dir)])
     validate_cliresult(result)
 
@@ -223,8 +199,7 @@ def test_stringification(clirunner, validate_cliresult, tmp_path: Path):
     project_dir = tmp_path / "project"
     src_dir = project_dir / "src"
     src_dir.mkdir(parents=True)
-    (src_dir / "main.c").write_text(
-        """
+    (src_dir / "main.c").write_text("""
 #include <stdio.h>
 int main(void) {
     printf("MACRO_1=<%s>\\n", MACRO_1);
@@ -233,28 +208,23 @@ int main(void) {
     printf("MACRO_4=<%s>\\n", MACRO_4);
     return(0);
 }
-"""
-    )
-    (project_dir / "platformio.ini").write_text(
-        """
+""")
+    (project_dir / "platformio.ini").write_text("""
 [env:native]
 platform = native
 extra_scripts = script.py
 build_flags =
     '-DMACRO_1="Hello World!"'
     '-DMACRO_2="Text is \\\\"Quoted\\\\""'
-    """
-    )
-    (project_dir / "script.py").write_text(
-        """
+    """)
+    (project_dir / "script.py").write_text("""
 Import("projenv")
 
 projenv.Append(CPPDEFINES=[
     ("MACRO_3", projenv.StringifyMacro('Hello "World"! Isn\\'t true?')),
     ("MACRO_4", projenv.StringifyMacro("Special chars: ',(,),[,],:"))
 ])
-    """
-    )
+    """)
     result = clirunner.invoke(
         cmd_run, ["--project-dir", str(project_dir), "-t", "exec"]
     )
@@ -272,11 +242,9 @@ def test_ldf(clirunner, validate_cliresult, tmp_path: Path):
     lib_dir = project_dir / "lib"
     a_lib_dir = lib_dir / "a"
     a_lib_dir.mkdir(parents=True)
-    (a_lib_dir / "a.h").write_text(
-        """
+    (a_lib_dir / "a.h").write_text("""
 #include <some_from_b.h>
-"""
-    )
+""")
     # b
     b_lib_dir = lib_dir / "b"
     b_lib_dir.mkdir(parents=True)
@@ -284,25 +252,19 @@ def test_ldf(clirunner, validate_cliresult, tmp_path: Path):
     # c
     c_lib_dir = lib_dir / "c"
     c_lib_dir.mkdir(parents=True)
-    (c_lib_dir / "parse_c_by_name.h").write_text(
-        """
+    (c_lib_dir / "parse_c_by_name.h").write_text("""
 void some_func();
-    """
-    )
-    (c_lib_dir / "parse_c_by_name.c").write_text(
-        """
+    """)
+    (c_lib_dir / "parse_c_by_name.c").write_text("""
 #include <d.h>
 #include <parse_c_by_name.h>
 
 void some_func() {
 }
-    """
-    )
-    (c_lib_dir / "some.c").write_text(
-        """
+    """)
+    (c_lib_dir / "some.c").write_text("""
 #include <d.h>
-    """
-    )
+    """)
     # d
     d_lib_dir = lib_dir / "d"
     d_lib_dir.mkdir(parents=True)
@@ -311,25 +273,19 @@ void some_func() {
     # project
     src_dir = project_dir / "src"
     src_dir.mkdir(parents=True)
-    (src_dir / "main.h").write_text(
-        """
+    (src_dir / "main.h").write_text("""
 #include <a.h>
 #include <parse_c_by_name.h>
-"""
-    )
-    (src_dir / "main.c").write_text(
-        """
+""")
+    (src_dir / "main.c").write_text("""
 #include <main.h>
 
 int main() {
 }
-"""
-    )
-    (project_dir / "platformio.ini").write_text(
-        """
+""")
+    (project_dir / "platformio.ini").write_text("""
 [env:native]
 platform = native
-    """
-    )
+    """)
     result = clirunner.invoke(cmd_run, ["--project-dir", str(project_dir)])
     validate_cliresult(result)

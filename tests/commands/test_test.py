@@ -310,7 +310,6 @@ int main() {
     assert all(f in result.output for f in ("Found custom unity_config", "dummy_test"))
 
 
-
 @pytest.mark.skipif(
     sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true",
     reason="skip Github Actions on Windows (MinGW issue)",

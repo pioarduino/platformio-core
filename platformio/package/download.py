@@ -28,7 +28,6 @@ from platformio.compat import is_terminal
 from platformio.http import HTTPSession
 from platformio.package.exception import PackageException
 
-
 _STREAM_RESET = object()
 
 
@@ -36,8 +35,9 @@ class FileDownloader:
     RETRY = Retry(
         total=5,
         backoff_factor=1,
-        status_forcelist=[413, 429, 500, 502, 503, 504],
+        status_forcelist=[413, 500, 502, 503, 504],
         raise_on_status=False,
+        respect_retry_after_header=False,
     )
 
     def __init__(self, url, dest_dir=None):
@@ -87,9 +87,7 @@ class FileDownloader:
 
     def _update_response_metadata(self):
         if "content-length" in self._http_response.headers:
-            self._content_length = int(
-                self._http_response.headers["content-length"]
-            )
+            self._content_length = int(self._http_response.headers["content-length"])
         self._resume_validator = self._http_response.headers.get(
             "ETag"
         ) or self._http_response.headers.get("Last-Modified")
@@ -113,14 +111,10 @@ class FileDownloader:
 
     def _needs_restart(self, downloaded_size):
         if self._http_response.status_code == 206:
-            content_range = self._http_response.headers.get(
-                "Content-Range", ""
-            )
+            content_range = self._http_response.headers.get("Content-Range", "")
             if content_range.startswith("bytes "):
                 try:
-                    range_start = int(
-                        content_range[6:].split("-", 1)[0]
-                    )
+                    range_start = int(content_range[6:].split("-", 1)[0])
                 except (ValueError, IndexError):
                     range_start = -1
                 return range_start != downloaded_size
@@ -150,8 +144,7 @@ class FileDownloader:
                 attempt += 1
                 if attempt >= max_retries:
                     raise IOError(
-                        "Download failed after %d retries: %s"
-                        % (max_retries, exc)
+                        "Download failed after %d retries: %s" % (max_retries, exc)
                     ) from exc
                 backoff = self.RETRY.backoff_factor * (2 ** (attempt - 1))
                 time.sleep(backoff)

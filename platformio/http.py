@@ -69,7 +69,7 @@ class HTTPSession(requests.Session):
                 else urljoin(self._x_base_url, url)
             ),
             *args,
-            **kwargs
+            **kwargs,
         )
 
 
@@ -85,6 +85,7 @@ class HTTPSessionIterator:
             backoff_factor=1,  # [0, 2, 4, 8, 16, 32] secs
             # method_whitelist=list(Retry.DEFAULT_METHOD_WHITELIST) + ["POST"],
             status_forcelist=[413, 500, 502, 503, 504],
+            respect_retry_after_header=False,
         )
 
     def __iter__(self):  # pylint: disable=non-iterator-returned

@@ -18,17 +18,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v6
-    
+
     - name: Setup Python
       uses: actions/setup-python@v6
       with:
         python-version: '3.13'
+
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10.4.2
+      with:
+        python-version: "3.13"
     
-    - name: Install deps
-      run: python -m pip install build twine
-    
+    - name: Deployment Tests
+      run: uv run pytest --verbose -k "not skip_ci" tests --ignore tests/test_examples.py
+
     - name: Build sdist and wheel
-      run: python -m build .
+      run: uv build
     
     - uses: actions/upload-artifact@v7
       with:
@@ -36,7 +41,7 @@ jobs:
         path: dist/
     
     - name: Check metadata
-      run: twine check dist/*
+      run: uvx twine check dist/*
 
   upload_pypi:
     needs: [build_sdist]

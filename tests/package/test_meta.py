@@ -155,9 +155,10 @@ def test_spec_vcs_urls():
             uri="git+https://bitbucket.org/username/reponame/src/main",
         )
     )
-    assert PackageSpec(
-        "https://bitbucket.org/username/reponame/src/main/subdir"
-    ).name == "reponame"
+    assert (
+        PackageSpec("https://bitbucket.org/username/reponame/src/main/subdir").name
+        == "reponame"
+    )
     assert PackageSpec(
         "wolfSSL=https://os.mbed.com/users/wolfSSL/code/wolfSSL/"
     ) == PackageSpec(

@@ -288,9 +288,7 @@ class BasePackageManager(  # pylint: disable=too-many-public-methods,too-many-in
                     pkg_path
                     == os.path.normcase(
                         os.path.realpath(
-                            PackageManagerSymlinkMixin.resolve_symlink_target(
-                                spec.uri
-                            )
+                            PackageManagerSymlinkMixin.resolve_symlink_target(spec.uri)
                         )
                     )
                 )
@@ -311,9 +309,7 @@ class BasePackageManager(  # pylint: disable=too-many-public-methods,too-many-in
             return any(check_conds)
 
         # "owner" mismatch
-        if spec.owner and not ci_strings_are_equal(
-            spec.owner, pkg.metadata.spec.owner
-        ):
+        if spec.owner and not ci_strings_are_equal(spec.owner, pkg.metadata.spec.owner):
             return False
 
         # "name" mismatch

@@ -44,12 +44,14 @@ The process is straight-forward.
 - Read [How to get faster PR reviews](https://github.com/kubernetes/community/blob/master/contributors/guide/pull-requests.md#best-practices-for-faster-reviews) by Kubernetes (but skip step 0)
 - Fork the [pioarduino/platformio-core](https://github.com/pioarduino/platformio-core) repository.
 - Clone repository: `git clone --recursive https://github.com/YourGithubUsername/platformio-core.git`
-- Run `pip install tox`
-- Go to the root of the project and run `tox -e py39` (replace `py39` with your Python version, e.g. `py311` for Python 3.11)
-- Activate current development environment:
-  - Windows: `.tox\py39\Scripts\activate`
-  - Bash/ZSH: `source .tox/py39/bin/activate`
-  - Fish: `source .tox/py39/bin/activate.fish`
+- Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- Go to the root of the project, where `pyproject.toml` is located, and run `uv sync`.
+  This creates a development environment in `.venv` with pioarduino Core installed in editable mode, the development tools, and `pip` for optional runtime tools such as mDNS discovery.
+  To use another Python version, run, for example, `uv sync --python 3.11`.
+- Run commands in this environment with `uv run`, for example `uv run pio --version`, or activate it:
+  - Windows: `.venv\Scripts\activate`
+  - Bash/ZSH: `source .venv/bin/activate`
+  - Fish: `source .venv/bin/activate.fish`
 - Write/Change the code in your Fork for a new feature, bug fix, optimization, etc.
 - Ensure tests work.
 - Create a Pull Request against the [**develop**](https://github.com/pioarduino/platformio-core/tree/develop) branch of pioarduino.
