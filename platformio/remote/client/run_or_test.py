@@ -1,4 +1,4 @@
-# Copyright (c) 2014-present PlatformIO <contact@platformio.org>
+# Copyright (c) 2014-present PlatformIO <contact@piolabs.com>
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -103,7 +103,7 @@ class RunOrTestClient(AsyncClientBase):
                 continue
             for fname in os.listdir(env_dir):
                 bin_file = os.path.join(env_dir, fname)
-                bin_exts = (".elf", ".bin", ".hex", ".eep", "program")
+                bin_exts = (".elf", ".bin", ".hex", ".ehex", ".eep", "program")
                 if os.path.isfile(bin_file) and fname.endswith(bin_exts):
                     psync.add_item(
                         bin_file, os.path.join(".pio", "build", env_name, fname)
