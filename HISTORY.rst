@@ -22,6 +22,7 @@ test-driven methodologies, and modern toolchains for unrivaled success.
 Unreleased
 ~~~~~~~~~~
 
+* The debugger's GDB init script and console messages use the ``pioarduino:`` prefix instead of ``PlatformIO:``, for example ``pioarduino: Initialization completed``. The "PlatformIO Unified Debugger" and "More configuration options" lines with links to PlatformIO's documentation were removed. Debug adapters that wait for ``PlatformIO: Initialization completed`` must also accept the new message; ``pioarduino-vscode-debug`` does from its next release.
 * Improved ``pio upgrade`` to upgrade pioarduino Core and its Python dependencies in a single step, so a dependency conflict stops the upgrade instead of leaving a new Core with outdated dependencies (the undocumented ``--only-dependencies`` option was removed)
 * Declared package metadata and Python dependencies in ``pyproject.toml`` and moved the development workflow from ``tox`` to `uv <https://docs.astral.sh/uv/>`__
 
