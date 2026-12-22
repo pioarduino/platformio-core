@@ -19,7 +19,13 @@ import socket
 import pytest
 import requests
 
-from platformio import __check_internet_hosts__, app, http, proc
+from platformio import (
+    __check_internet_hosts__,
+    __registry_mirror_hosts__,
+    app,
+    http,
+    proc,
+)
 from platformio.registry.client import RegistryClient
 
 
@@ -211,3 +217,22 @@ def test_detected_agent_is_not_added_to_user_agent(monkeypatch):
 
     assert proc.get_ai_agent() == "claude-code"
     assert "Agent/" not in app.get_user_agent()
+
+
+def test_internet_check_reaches_registry_when_github_is_blocked(monkeypatch):
+    def _connect(address, timeout=None, **kwargs):
+        if address[0] not in __registry_mirror_hosts__:
+            raise OSError("blocked")
+        return socket.socket()
+
+    def _fail_request(*args, **kwargs):
+        raise requests.exceptions.ConnectionError("blocked")
+
+    monkeypatch.setattr(http, "is_proxy_set", lambda: False)
+    monkeypatch.setattr(http.socket, "create_connection", _connect)
+    monkeypatch.setattr(http.requests, "get", _fail_request)
+    http._internet_on.reset()  # pylint: disable=no-member
+    try:
+        assert http._internet_on() is True
+    finally:
+        http._internet_on.reset()  # pylint: disable=no-member

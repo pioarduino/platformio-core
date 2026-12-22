@@ -15,8 +15,14 @@
 import os
 import time
 
+import click
+
 from platformio import __accounts_api__, app
-from platformio.exception import PlatformioException, UserSideException
+from platformio.exception import (
+    HomeDirPermissionsError,
+    PlatformioException,
+    UserSideException,
+)
 from platformio.http import HTTPClient, HTTPClientError
 
 
@@ -55,6 +61,15 @@ class AccountClient(HTTPClient):  # pylint:disable=too-many-public-methods
     @staticmethod
     def delete_local_session():
         app.delete_state_item("account")
+
+    @staticmethod
+    def delete_local_session_by_token(token):
+        """Keep a saved login other than the one that the token belongs to, e.g.
+        when the token comes from PLATFORMIO_AUTH_TOKEN"""
+        with app.State(lock=True) as state:
+            account = state.get("account", None) or {}
+            if account.get("auth", {}).get("access_token") == token:
+                del state["account"]
 
     @staticmethod
     def delete_local_state(key):
@@ -147,14 +162,24 @@ class AccountClient(HTTPClient):  # pylint:disable=too-many-public-methods
         return True
 
     def change_password(self, old_password, new_password):
+        token = self.fetch_authentication_token()
         result = self.fetch_json_data(
             "post",
             "/v1/password",
             data={"old_password": old_password, "new_password": new_password},
-            x_with_authorization=True,
+            headers={"Authorization": "Bearer %s" % token},
         )
         # the server ends all the sessions, this one included
-        self.delete_local_session()
+        try:
+            self.delete_local_session_by_token(token)
+        except HomeDirPermissionsError as exc:
+            # the password is changed already: don't report the operation as failed
+            click.secho(
+                "Warning! Could not remove the local session, please run "
+                "`pio account logout`. %s" % exc,
+                fg="yellow",
+                err=True,
+            )
         return result
 
     def registration(

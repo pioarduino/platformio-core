@@ -14,7 +14,6 @@
 
 import json
 import os
-import posixpath
 import re
 import shutil
 import tarfile
@@ -238,13 +237,15 @@ class PackagePacker:
     def rebase_examples(examples, root):
         """Keep the examples inside the new archive root, with their base
         relative to it; the rest are not in the archive."""
-        root = posixpath.normpath(root.replace("\\", "/"))
         result = []
         for example in examples:
-            base = posixpath.normpath(example["base"].replace("\\", "/"))
-            if base != root and not base.startswith(root + "/"):
+            # "os.path" ignores the case of names on Windows, as its file system does
+            base = os.path.relpath(
+                example["base"].replace("\\", "/"), root.replace("\\", "/")
+            ).replace("\\", "/")
+            if base == ".." or base.startswith("../"):
                 continue
-            result.append(dict(example, base=posixpath.relpath(base, root)))
+            result.append(dict(example, base=base))
         return result
 
     def compute_src_filters(self, src, include, exclude):

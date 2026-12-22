@@ -27,7 +27,7 @@ Unreleased
 * Fixed an issue where a stalled download could hang forever; HTTP requests now give up after 60 seconds without data
 * Fixed an issue where Python never exited after a program with captured output could not be started, for example ``pio check`` without an installed check tool
 * Fixed an issue where a failed package download ended in a traceback, or with quiet output and a disabled progress bar left a partial file in the download cache
-* Fixed an issue where the Internet connection check never reported "offline" and changed the default timeout of all sockets
+* Fixed an issue where the Internet connection check never reported "offline" and changed the default timeout of all sockets; the registry hosts are asked too when GitHub is not reachable
 * Fixed an empty error message when none of the API endpoints could be reached
 * Fixed an issue where a concurrent reader or a crash could see a partially written state file, losing the login and settings
 * Fixed an issue where a temporary failure of the account service logged the user out, and where the local session was kept after a password change

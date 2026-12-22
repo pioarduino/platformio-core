@@ -118,6 +118,28 @@ def test_write_keeps_file_mode(tmp_path):
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
+@pytest.mark.skipif(IS_WINDOWS, reason="POSIX file modes")
+def test_write_never_exposes_private_state(tmp_path, monkeypatch):
+    path = str(tmp_path / "appstate.json")
+    _write_state(path, {})
+    os.chmod(path, 0o600)
+    modes = []
+    real_fsync = os.fsync
+
+    def _fsync(fd):
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", _fsync)
+    old_umask = os.umask(0o022)
+    try:
+        with app.State(path, lock=True) as state:
+            state["account"] = "token"
+    finally:
+        os.umask(old_umask)
+    assert modes == [0o600]
+
+
 def test_write_retries_while_windows_reader_holds_file(tmp_path, monkeypatch):
     path = str(tmp_path / "appstate.json")
     _write_state(path, {})

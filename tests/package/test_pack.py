@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import json
+import ntpath
 import os
 import tarfile
 
@@ -229,3 +230,16 @@ def test_manifest_uri(tmpdir_factory):
     p.pack(str(pkg_dir))
     with tarfile.open(os.path.join(str(pkg_dir), "bar-2.0.0.tar.gz"), "r:gz") as tar:
         assert set(tar.getnames()) == set(["library.json", "include/bar.h"])
+
+
+def test_rebase_examples_with_same_root():
+    examples = [{"base": "demos/Blink"}, {"base": "."}, {"base": "../other"}]
+    assert PackagePacker.rebase_examples(examples, ".") == examples[:2]
+
+
+def test_rebase_examples_ignores_case_on_windows(monkeypatch):
+    examples = [{"base": "src/demos/Blink"}, {"base": "examples/Blink"}]
+    with monkeypatch.context() as ctx:
+        ctx.setattr(os, "path", ntpath)
+        result = PackagePacker.rebase_examples(examples, "SRC")
+    assert result == [{"base": "demos/Blink"}]

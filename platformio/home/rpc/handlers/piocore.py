@@ -104,6 +104,7 @@ class PIOCoreRPC(BaseRPCHandler):
         return __version__
 
     async def exec(self, args, options=None):
+        options = options or {}
         loop = asyncio.get_running_loop()
         exit_future = loop.create_future()
         data_callback = functools.partial(
@@ -111,14 +112,17 @@ class PIOCoreRPC(BaseRPCHandler):
         )
         if args[0] != "--caller" and app.get_session_var("caller_id"):
             args = ["--caller", app.get_session_var("caller_id")] + args
+        # `options` come from the RPC client: take only the working directory from
+        # `spawn`, never other process options such as the executable or environment
+        spawn_kwargs = {"cwd": options.get("spawn", {}).get("cwd")}
+        if options.get("forceAnsi"):
+            spawn_kwargs["env"] = {**os.environ, "PLATFORMIO_FORCE_ANSI": "true"}
         transport, protocol = await loop.subprocess_exec(
             lambda: PIOCoreProtocol(exit_future, data_callback),
             get_core_fullpath(),
             *args,
             stdin=None,
-            # `spawn` comes from the RPC client: take only the working directory,
-            # never other process options such as the executable or environment
-            cwd=(options or {}).get("spawn", {}).get("cwd"),
+            **spawn_kwargs,
         )
         await exit_future
         transport.close()

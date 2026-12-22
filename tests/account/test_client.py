@@ -28,29 +28,58 @@ from platformio.account.client import (
     AccountServiceUnavailable,
 )
 
-SESSION = {"auth": {"access_token": "a", "refresh_token": "r"}, "email": "e"}
+SESSION = {
+    "auth": {
+        "access_token": "a",
+        "access_token_expire": int(time.time()) + 3600,
+        "refresh_token": "r",
+    },
+    "email": "e",
+}
 
 
-def test_change_password_deletes_local_session(
-    func_isolated_pio_core, monkeypatch
-):  # pylint: disable=unused-argument
-    monkeypatch.setattr(AccountClient, "fetch_json_data", lambda *_, **__: {})
+@pytest.fixture
+def saved_session(func_isolated_pio_core, monkeypatch):
+    # pylint: disable=unused-argument
+    monkeypatch.delenv("PLATFORMIO_AUTH_TOKEN", raising=False)
+    monkeypatch.setattr(AccountClient, "fetch_json_data", lambda *_, **__: {"ok": 1})
     app.set_state_item("account", SESSION)
+
+
+@pytest.mark.usefixtures("saved_session")
+def test_change_password_deletes_local_session():
     AccountClient().change_password("old", "new")
     assert app.get_state_item("account") is None
 
 
-def test_change_password_failure_keeps_local_session(
-    func_isolated_pio_core, monkeypatch
-):  # pylint: disable=unused-argument
+@pytest.mark.usefixtures("saved_session")
+def test_change_password_failure_keeps_local_session(monkeypatch):
     def _fail(*_, **__):
         raise AccountError("Invalid user password")
 
     monkeypatch.setattr(AccountClient, "fetch_json_data", _fail)
-    app.set_state_item("account", SESSION)
     with pytest.raises(AccountError):
         AccountClient().change_password("wrong", "new")
     assert app.get_state_item("account") == SESSION
+
+
+@pytest.mark.usefixtures("saved_session")
+def test_change_password_with_env_token_keeps_saved_login(monkeypatch):
+    # the token may belong to another account than the saved login
+    monkeypatch.setenv("PLATFORMIO_AUTH_TOKEN", "other")
+    AccountClient().change_password("old", "new")
+    assert app.get_state_item("account") == SESSION
+
+
+@pytest.mark.usefixtures("saved_session")
+def test_change_password_succeeds_when_session_cannot_be_removed(monkeypatch, capsys):
+    def _fail(*_, **__):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(app.os, "replace", _fail)
+    monkeypatch.setattr(app, "IS_WINDOWS", False)
+    assert AccountClient().change_password("old", "new") == {"ok": 1}
+    assert "pio account logout" in capsys.readouterr().err
 
 
 EXPIRED_SESSION = {
@@ -74,6 +103,7 @@ def _response(status_code, body):
 def refresh_answers(func_isolated_pio_core, tmp_path, monkeypatch):
     # pylint: disable=unused-argument
     monkeypatch.setenv("PLATFORMIO_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("PLATFORMIO_AUTH_TOKEN", raising=False)
     monkeypatch.setattr(http, "_internet_on", lambda: True)
     app.set_state_item("account", EXPIRED_SESSION)
 

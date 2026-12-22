@@ -228,8 +228,9 @@ def test_home_already_started_with_random_session(clirunner, monkeypatch):
     assert launched == ["http://127.0.0.1:8008/session/abc/"]
 
 
-def test_core_exec_takes_only_cwd_from_spawn(monkeypatch, tmp_path):
-    spawned = {}
+@pytest.fixture
+def spawned(monkeypatch):
+    result = {}
 
     class FakeTransport:
         @staticmethod
@@ -241,12 +242,17 @@ def test_core_exec_takes_only_cwd_from_spawn(monkeypatch, tmp_path):
             return 0
 
     async def fake_subprocess_exec(_, protocol_factory, *args, **kwargs):
-        spawned.update(args=args, kwargs=kwargs)
+        result.update(args=args, kwargs=kwargs)
         protocol = protocol_factory()
+        protocol.pipe_data_received(1, b"output")
         protocol.process_exited()
         return FakeTransport(), protocol
 
     monkeypatch.setattr(asyncio.BaseEventLoop, "subprocess_exec", fake_subprocess_exec)
+    return result
+
+
+def test_core_exec_takes_only_cwd_from_spawn(spawned, tmp_path):
     result = asyncio.run(
         PIOCoreRPC().exec(
             ["--version"],
@@ -262,3 +268,22 @@ def test_core_exec_takes_only_cwd_from_spawn(monkeypatch, tmp_path):
     assert result["returncode"] == 0
     assert spawned["kwargs"] == {"stdin": None, "cwd": str(tmp_path)}
     assert spawned["args"][-1] == "--version"
+
+
+def test_core_exec_without_options(spawned):
+    result = asyncio.run(PIOCoreRPC().exec(["--version"]))
+    assert result["stdout"] == "output"
+    assert spawned["kwargs"] == {"stdin": None, "cwd": None}
+
+
+def test_core_exec_forces_ansi_with_own_environment(spawned, monkeypatch):
+    monkeypatch.setenv("FROM_SERVER", "1")
+    asyncio.run(
+        PIOCoreRPC().exec(
+            ["--version"], {"forceAnsi": True, "spawn": {"env": {"FROM_CLIENT": "1"}}}
+        )
+    )
+    env = spawned["kwargs"]["env"]
+    assert env["PLATFORMIO_FORCE_ANSI"] == "true"
+    assert env["FROM_SERVER"] == "1"
+    assert "FROM_CLIENT" not in env

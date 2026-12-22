@@ -35,4 +35,5 @@ __pioremote_endpoint__ = "ssl:host=remote.platformio.org:port=4413"
 __check_internet_hosts__ = [
     "185.199.110.153",  # Github.com
     "github.com",
-]
+    # only asked when GitHub is not reachable, e.g. blocked by a firewall
+] + __registry_mirror_hosts__

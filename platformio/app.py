@@ -120,8 +120,16 @@ class State:
         # so they (and the next run after a crash) never see a partial file
         data = json.dumps(self._storage)
         tmp_path = "%s.%s.tmp" % (self.path, uuid.uuid4().hex[:8])
+        # the state may hold account tokens: when replacing a file, whose mode may
+        # be stricter than the default one, keep the copy private from the start
+        mode = 0o600 if os.path.isfile(self.path) else 0o666
         try:
-            with open(tmp_path, mode="x", encoding="utf8") as fp:
+            with open(
+                tmp_path,
+                mode="x",
+                encoding="utf8",
+                opener=lambda path, flags: os.open(path, flags, mode),
+            ) as fp:
                 fp.write(data)
                 fp.flush()
                 os.fsync(fp.fileno())
