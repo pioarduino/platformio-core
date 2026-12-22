@@ -29,6 +29,10 @@ jobs:
       with:
         python-version: "3.14"
 
+    - name: Deployment Tests
+      timeout-minutes: 30
+      run: uv run pytest --verbose tests --ignore tests/test_examples.py
+
     - name: Build sdist and wheel
       run: uv build
 
