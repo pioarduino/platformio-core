@@ -25,6 +25,7 @@ Unreleased
 * The debugger's GDB init script and console messages use the ``pioarduino:`` prefix instead of ``PlatformIO:``, for example ``pioarduino: Initialization completed``. The "PlatformIO Unified Debugger" and "More configuration options" lines with links to PlatformIO's documentation were removed. Debug adapters that wait for ``PlatformIO: Initialization completed`` must also accept the new message; ``pioarduino-vscode-debug`` does from its next release.
 * Protected PIO Home from other local users and from web pages: WebSocket and shutdown requests from foreign origins are refused, ``pio home`` always uses a session ID (a random one by default, so it is no longer served at ``/``), and the ID can be passed with the ``PLATFORMIO_HOME_SESSION_ID`` environment variable
 * Fixed an issue where a stalled download could hang forever; HTTP requests now give up after 60 seconds without data
+* Fixed an issue where Python never exited after a program with captured output could not be started, for example ``pio check`` without an installed check tool
 * Fixed an issue where a failed package download ended in a traceback, or with quiet output and a disabled progress bar left a partial file in the download cache
 * Fixed an issue where the Internet connection check never reported "offline" and changed the default timeout of all sockets
 * Fixed an empty error message when none of the API endpoints could be reached

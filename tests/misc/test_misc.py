@@ -30,6 +30,21 @@ def test_platformio_cli():
     assert "Usage: pio [OPTIONS] COMMAND [ARGS]..." in result["out"]
 
 
+def test_exec_command_closes_pipes_when_program_is_missing(tmp_path):
+    # a reader thread left behind keeps the Python process from exiting
+    pipes = [proc.LineBufferedAsyncPipe(lambda line: None) for _ in range(2)]
+    try:
+        with pytest.raises(OSError):
+            proc.exec_command(
+                [str(tmp_path / "missing")], stdout=pipes[0], stderr=pipes[1]
+            )
+        assert not any(pipe._thread.is_alive() for pipe in pipes)
+    finally:
+        for pipe in pipes:
+            if pipe._thread.is_alive():
+                pipe.close()
+
+
 def test_ping_internet_ips():
     for host in __check_internet_hosts__:
         requests.get("http://%s" % host, allow_redirects=False, timeout=2)

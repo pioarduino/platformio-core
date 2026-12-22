@@ -113,16 +113,19 @@ def exec_command(*args, **kwargs):
     default.update(kwargs)
     kwargs = default
 
-    with subprocess.Popen(*args, **kwargs) as p:
-        try:
-            result["out"], result["err"] = p.communicate()
-            result["returncode"] = p.returncode
-        except KeyboardInterrupt as exc:
-            raise exception.AbortedByUser() from exc
-        finally:
-            for s in ("stdout", "stderr"):
-                if isinstance(kwargs[s], AsyncPipeBase):
-                    kwargs[s].close()  # pylint: disable=no-member
+    try:
+        with subprocess.Popen(*args, **kwargs) as p:
+            try:
+                result["out"], result["err"] = p.communicate()
+                result["returncode"] = p.returncode
+            except KeyboardInterrupt as exc:
+                raise exception.AbortedByUser() from exc
+    finally:
+        # also when the program could not be started: an open pipe keeps its
+        # reader thread alive and Python waits for that thread on exit
+        for s in ("stdout", "stderr"):
+            if isinstance(kwargs[s], AsyncPipeBase):
+                kwargs[s].close()  # pylint: disable=no-member
 
     for s in ("stdout", "stderr"):
         if isinstance(kwargs[s], AsyncPipeBase):
