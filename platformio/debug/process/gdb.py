@@ -24,7 +24,7 @@ from platformio.debug.process.client import DebugClientProcess
 
 class GDBClientProcess(DebugClientProcess):
     PIO_SRC_NAME = ".pioinit"
-    INIT_COMPLETED_BANNER = "PlatformIO: Initialization completed"
+    INIT_COMPLETED_BANNER = "pioarduino: Initialization completed"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -96,9 +96,8 @@ class GDBClientProcess(DebugClientProcess):
             ]
 
         banner = [
-            "echo PlatformIO Unified Debugger -> https://bit.ly/pio-debug\\n",
-            "echo PlatformIO: debug_tool = %s\\n" % self.debug_config.tool_name,
-            "echo PlatformIO: Initializing remote target...\\n",
+            "echo pioarduino: debug_tool = %s\\n" % self.debug_config.tool_name,
+            "echo pioarduino: Initializing remote target...\\n",
         ]
         footer = ["echo %s\\n" % self.INIT_COMPLETED_BANNER]
         commands = banner + commands + footer
@@ -146,11 +145,8 @@ class GDBClientProcess(DebugClientProcess):
             return
 
         self.console_log(
-            "PlatformIO: Resume the execution to `debug_init_break = %s`\n"
+            "pioarduino: Resume the execution to `debug_init_break = %s`\n"
             % self.debug_config.init_break
-        )
-        self.console_log(
-            "PlatformIO: More configuration options -> https://bit.ly/pio-debug\n"
         )
         if self.debug_config.platform.is_embedded():
             self.transport.get_pipe_transport(0).write(
