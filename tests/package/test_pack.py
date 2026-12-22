@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import json
+import ntpath
 import os
 import tarfile
 
@@ -93,6 +94,51 @@ def test_filters(tmpdir_factory):
         assert set(tar.getnames()) == set(
             ["library.json", "src/main.cpp", "src/util/helpers.cpp"]
         )
+
+
+def _packed_manifest(archive):
+    with tarfile.open(archive, "r:gz") as tar:
+        return json.load(tar.extractfile("library.json"))
+
+
+def test_remap_root_drops_examples_outside(tmpdir_factory):
+    pkg_dir = tmpdir_factory.mktemp("package")
+    pkg_dir.mkdir("src").join("Stepper.h").write("#pragma once")
+    pkg_dir.mkdir("examples").mkdir("Basic").join("Basic.ino").write("void setup")
+    pkg_dir.join("library.json").write(
+        json.dumps(dict(name="bar", version="1.2.3", export={"include": "src"}))
+    )
+    archive = PackagePacker(str(pkg_dir)).pack(str(pkg_dir))
+    with tarfile.open(archive, "r:gz") as tar:
+        assert set(tar.getnames()) == set(["library.json", "Stepper.h"])
+    assert "examples" not in _packed_manifest(archive)
+
+
+def test_remap_root_rebases_examples_inside(tmpdir_factory):
+    pkg_dir = tmpdir_factory.mktemp("package")
+    src_dir = pkg_dir.mkdir("src")
+    src_dir.join("Stepper.h").write("#pragma once")
+    src_dir.mkdir("examples").mkdir("Demo").join("Demo.ino").write("void setup")
+    pkg_dir.mkdir("examples").mkdir("Basic").join("Basic.ino").write("void setup")
+    pkg_dir.join("library.json").write(
+        json.dumps(
+            dict(
+                name="bar",
+                version="1.2.3",
+                export={"include": "src"},
+                examples=[
+                    dict(name="Demo", base="src/examples/Demo", files=["Demo.ino"]),
+                    dict(name="Basic", base="examples/Basic", files=["Basic.ino"]),
+                ],
+            )
+        )
+    )
+    archive = PackagePacker(str(pkg_dir)).pack(str(pkg_dir))
+    with tarfile.open(archive, "r:gz") as tar:
+        assert "examples/Demo/Demo.ino" in tar.getnames()
+    assert _packed_manifest(archive)["examples"] == [
+        dict(name="Demo", base="examples/Demo", files=["Demo.ino"])
+    ]
 
 
 def test_gitgnore_filters(tmpdir_factory):
@@ -184,3 +230,16 @@ def test_manifest_uri(tmpdir_factory):
     p.pack(str(pkg_dir))
     with tarfile.open(os.path.join(str(pkg_dir), "bar-2.0.0.tar.gz"), "r:gz") as tar:
         assert set(tar.getnames()) == set(["library.json", "include/bar.h"])
+
+
+def test_rebase_examples_with_same_root():
+    examples = [{"base": "demos/Blink"}, {"base": "."}, {"base": "../other"}]
+    assert PackagePacker.rebase_examples(examples, ".") == examples[:2]
+
+
+def test_rebase_examples_ignores_case_on_windows(monkeypatch):
+    examples = [{"base": "src/demos/Blink"}, {"base": "examples/Blink"}]
+    with monkeypatch.context() as ctx:
+        ctx.setattr(os, "path", ntpath)
+        result = PackagePacker.rebase_examples(examples, "SRC")
+    assert result == [{"base": "demos/Blink"}]

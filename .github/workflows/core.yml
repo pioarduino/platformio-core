@@ -1,6 +1,11 @@
 name: Core
 
-on: [push, pull_request]
+on:
+  # branches with a pull request are covered by "pull_request"
+  push:
+    branches: [pioarduino]
+    tags: ["**"]
+  pull_request:
 
 jobs:
   build:

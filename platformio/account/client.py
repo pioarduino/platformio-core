@@ -15,8 +15,14 @@
 import os
 import time
 
+import click
+
 from platformio import __accounts_api__, app
-from platformio.exception import PlatformioException, UserSideException
+from platformio.exception import (
+    HomeDirPermissionsError,
+    PlatformioException,
+    UserSideException,
+)
 from platformio.http import HTTPClient, HTTPClientError
 
 
@@ -30,6 +36,13 @@ class AccountNotAuthorized(AccountError, UserSideException):
 
 class AccountAlreadyAuthorized(AccountError, UserSideException):
     MESSAGE = "You are already authorized with {0} account."
+
+
+class AccountServiceUnavailable(AccountError, UserSideException):
+    MESSAGE = (
+        "PlatformIO Account is temporarily unavailable, so the authorization "
+        "could not be refreshed. You are still logged in; please try again later."
+    )
 
 
 class AccountClient(HTTPClient):  # pylint:disable=too-many-public-methods
@@ -48,6 +61,15 @@ class AccountClient(HTTPClient):  # pylint:disable=too-many-public-methods
     @staticmethod
     def delete_local_session():
         app.delete_state_item("account")
+
+    @staticmethod
+    def delete_local_session_by_token(token):
+        """Keep a saved login other than the one that the token belongs to, e.g.
+        when the token comes from PLATFORMIO_AUTH_TOKEN"""
+        with app.State(lock=True) as state:
+            account = state.get("account", None) or {}
+            if account.get("auth", {}).get("access_token") == token:
+                del state["account"]
 
     @staticmethod
     def delete_local_state(key):
@@ -72,7 +94,7 @@ class AccountClient(HTTPClient):  # pylint:disable=too-many-public-methods
                 return auth.get("access_token")
             if auth.get("refresh_token"):
                 try:
-                    data = self.fetch_json_data(
+                    data = super().fetch_json_data(
                         "post",
                         "/v1/login",
                         headers={
@@ -81,7 +103,12 @@ class AccountClient(HTTPClient):  # pylint:disable=too-many-public-methods
                     )
                     app.set_state_item("account", data)
                     return data.get("auth").get("access_token")
-                except AccountError:
+                except HTTPClientError as exc:
+                    # Only 401/403 mean the session is gone; a 5xx or a network
+                    # error is transient, so keep the session for the next try
+                    response = exc.response
+                    if response is None or response.status_code not in (401, 403):
+                        raise AccountServiceUnavailable() from exc
                     self.delete_local_session()
         raise AccountNotAuthorized()
 
@@ -135,12 +162,25 @@ class AccountClient(HTTPClient):  # pylint:disable=too-many-public-methods
         return True
 
     def change_password(self, old_password, new_password):
-        return self.fetch_json_data(
+        token = self.fetch_authentication_token()
+        result = self.fetch_json_data(
             "post",
             "/v1/password",
             data={"old_password": old_password, "new_password": new_password},
-            x_with_authorization=True,
+            headers={"Authorization": "Bearer %s" % token},
         )
+        # the server ends all the sessions, this one included
+        try:
+            self.delete_local_session_by_token(token)
+        except HomeDirPermissionsError as exc:
+            # the password is changed already: don't report the operation as failed
+            click.secho(
+                "Warning! Could not remove the local session, please run "
+                "`pio account logout`. %s" % exc,
+                fg="yellow",
+                err=True,
+            )
+        return result
 
     def registration(
         self, username, email, password, firstname, lastname

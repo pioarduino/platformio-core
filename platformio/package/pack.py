@@ -219,6 +219,11 @@ class PackagePacker:
             ) as fp:
                 manifest_updated = manifest.copy()
                 del manifest_updated["export"]["include"]
+                examples = self.rebase_examples(
+                    manifest_updated.pop("examples", None) or [], include[0]
+                )
+                if examples:
+                    manifest_updated["examples"] = examples
                 json.dump(manifest_updated, fp, indent=2, ensure_ascii=False)
             include = None
 
@@ -227,6 +232,21 @@ class PackagePacker:
             for f in fs.match_src_files(src, src_filters, followlinks=False):
                 tar.add(os.path.join(src, f), f)
         return dst
+
+    @staticmethod
+    def rebase_examples(examples, root):
+        """Keep the examples inside the new archive root, with their base
+        relative to it; the rest are not in the archive."""
+        result = []
+        for example in examples:
+            # "os.path" ignores the case of names on Windows, as its file system does
+            base = os.path.relpath(
+                example["base"].replace("\\", "/"), root.replace("\\", "/")
+            ).replace("\\", "/")
+            if base == ".." or base.startswith("../"):
+                continue
+            result.append(dict(example, base=base))
+        return result
 
     def compute_src_filters(self, src, include, exclude):
         exclude_extra = self.EXCLUDE_EXTRA[:]

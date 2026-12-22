@@ -278,10 +278,9 @@ class ProjectRPC(BaseRPCHandler):
         if not os.path.isdir(project_dir):
             os.makedirs(project_dir)
 
-        envclone = os.environ.copy()
-        envclone["PLATFORMIO_FORCE_ANSI"] = "true"
         options = options or {}
-        options["spawn"] = {"env": envclone, "cwd": project_dir}
+        options["spawn"] = {"cwd": project_dir}
+        options["forceAnsi"] = True
 
         args = ["project", "init"]
         ide = app.get_session_var("caller_id")
