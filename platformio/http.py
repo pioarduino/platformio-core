@@ -14,7 +14,7 @@
 
 import json
 import socket
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests.adapters
 from urllib3.util.retry import Retry
@@ -24,7 +24,9 @@ from platformio.cache import ContentCache, cleanup_content_cache
 from platformio.compat import is_proxy_set
 from platformio.exception import PlatformioException, UserSideException
 
-__default_requests_timeout__ = (10, None)  # (connect, read)
+# (connect, read) in seconds; the read timeout bounds each wait for data, not
+# a whole response, so a large download is fine but a stalled one fails
+__default_requests_timeout__ = (10, 60)
 
 
 class HTTPClientError(UserSideException):
@@ -143,10 +145,14 @@ class HTTPClient:
             try:
                 return getattr(self._session, method)(path, **kwargs)
             except requests.exceptions.RequestException as exc:
+                # pylint: disable=protected-access
+                host = urlparse(urljoin(self._session._x_base_url, path)).netloc
                 try:
                     self._next_session()
-                except Exception as exc2:
-                    raise HTTPClientError(str(exc2)) from exc
+                except Exception:  # no endpoints left
+                    raise HTTPClientError(
+                        "Could not connect to %s: %s" % (host, exc)
+                    ) from exc
 
     def fetch_json_data(self, method, path, **kwargs):
         if method not in ("get", "head", "options"):
@@ -192,7 +198,6 @@ class HTTPClient:
 def _internet_on():
     timeout = 2
     use_proxy = is_proxy_set()
-    socket.setdefaulttimeout(timeout)
     for host in __check_internet_hosts__:
         try:
             if use_proxy:
@@ -200,7 +205,7 @@ def _internet_on():
                 return True
             # try to resolve `host` for both AF_INET and AF_INET6, and then try to connect
             # to all possible addresses (IPv4 and IPv6) in turn until a connection succeeds:
-            s = socket.create_connection((host, 80))
+            s = socket.create_connection((host, 80), timeout=timeout)
             s.close()
             return True
         except:  # pylint: disable=bare-except
@@ -210,9 +215,9 @@ def _internet_on():
     for host in __check_internet_hosts__:
         try:
             requests.get("https://%s" % host, allow_redirects=False, timeout=timeout)
+            return True
         except requests.exceptions.RequestException:
             pass
-        return True
 
     return False
 

@@ -203,7 +203,7 @@ void unityOutputComplete(void) { unittest_uart_end(); }
             return self.UNITY_FRAMEWORK_CONFIG[framework]
         raise UnitTestSuiteError(
             f"Could not find Unity configuration for the `{framework}` framework.\n"
-            "Learn how to create a custom Unity configuration at"
+            "Learn how to create a custom Unity configuration at "
             "https://docs.platformio.org/en/latest/advanced/"
             "unit-testing/frameworks/unity.html"
         )

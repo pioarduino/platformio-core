@@ -105,9 +105,9 @@ class FileDownloader:
                 stream=True,
                 headers=headers,
             )
-        except requests.exceptions.RequestException as exc:
+        except requests.exceptions.RequestException:
             self._http_response = None
-            raise IOError(str(exc)) from exc
+            raise
 
     def _needs_restart(self, downloaded_size):
         if self._http_response.status_code == 206:
@@ -143,7 +143,8 @@ class FileDownloader:
                 self._http_response.close()
                 attempt += 1
                 if attempt >= max_retries:
-                    raise IOError(
+                    # still an IOError, but recognizable as a network failure
+                    raise requests.exceptions.RequestException(
                         "Download failed after %d retries: %s" % (max_retries, exc)
                     ) from exc
                 backoff = self.RETRY.backoff_factor * (2 ** (attempt - 1))
